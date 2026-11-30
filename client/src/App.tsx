@@ -10,6 +10,12 @@ type Message = ApiResponse<typeof api, "listMyMessages">["messages"][number];
 const CONDITIONS = ["Runs & drives", "Runs, needs work", "Not running", "Parts / salvage"] as const;
 const TITLES = ["Clean title", "Rebuilt / salvage title", "No title — bill of sale", "Lien / other"] as const;
 
+// Listing types: auction (bidding + clock), fixed (one set price, buyer
+// clicks Buy It Now), trade (no cash price — buyers propose trades).
+// Steals & Deals shows any live auction or fixed-price car priced at or
+// under this amount. (Charles to confirm the "steal" line.)
+const STEALS_MAX_PRICE = 1000;
+
 function money(n: number) { return "$" + n.toLocaleString(); }
 
 // Per-listing pages: every listing has a real URL (/listing/:id) that
@@ -22,6 +28,25 @@ function listingIdFromPath(pathname: string): number | null {
   if (!m) return null;
   const id = Number(m[1]);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+type SectionView = { kind: "floor" } | { kind: "forsale" } | { kind: "steals" } | { kind: "trades" };
+type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" };
+// Section pages have real URLs, like /listing/:id — shareable and
+// loadable directly. Everything else lives at "/".
+function viewFromPath(pathname: string): AppView {
+  const id = listingIdFromPath(pathname);
+  if (id) return { kind: "detail", id };
+  if (pathname === "/for-sale") return { kind: "forsale" };
+  if (pathname === "/steals-and-deals") return { kind: "steals" };
+  if (pathname === "/trades-only") return { kind: "trades" };
+  return { kind: "floor" };
+}
+function pathForView(view: AppView): string {
+  if (view.kind === "detail") return `/listing/${view.id}`;
+  if (view.kind === "forsale") return "/for-sale";
+  if (view.kind === "steals") return "/steals-and-deals";
+  if (view.kind === "trades") return "/trades-only";
+  return "/";
 }
 function listingUrl(id: number) {
   return `${window.location.origin}/listing/${id}`;
@@ -96,7 +121,8 @@ function CarGallery({ listing }: { listing: Listing }) {
 
 function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now: number; onOpen: () => void; onWatch: () => void }) {
   const cd = countdown(listing.endsAt, now);
-  const price = listing.currentBid ?? listing.startingPrice;
+  const listingType = listing.listingType ?? "auction";
+  const price = listingType === "trade" ? null : (listing.currentBid ?? listing.startingPrice);
   return (
     <article className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden flex flex-col">
       <button type="button" onClick={onOpen} aria-label={`View ${listing.year} ${listing.make} ${listing.model}`} className="text-left block w-full">
@@ -112,18 +138,27 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
         <p className="text-sm text-[var(--dim)]">{listing.mileage.toLocaleString()} mi · {listing.condition} · {listing.location}</p>
         <div className="mt-auto pt-2 flex items-end justify-between border-t border-[var(--border)]">
           <div>
-            <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{listing.currentBid != null ? "Current bid" : "Starting bid"}</p>
-            <p className="font-display text-3xl font-bold tabular leading-none">{money(price)}</p>
-            <p className="text-xs text-[var(--dim)] mt-1">{listing.bidCount} bid{listing.bidCount === 1 ? "" : "s"}{listing.reservePrice != null ? (listing.reserveMet ? " · Reserve met" : " · Reserve not met") : " · No reserve"}</p>
-            {!listing.isEnded && listing.buyNowPrice != null && (listing.currentBid == null || listing.buyNowPrice > listing.currentBid) && <p className="text-xs font-semibold mt-1">Buy Now {money(listing.buyNowPrice)}</p>}
+            {listingType === "trade" ? (
+              <>
+                <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Trade only</p>
+                <p className="font-display text-2xl font-bold leading-tight">Wants: {listing.tradeFor || "a trade"}</p>
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{listingType === "fixed" ? "Price" : listing.currentBid != null ? "Current bid" : "Starting bid"}</p>
+                <p className="font-display text-3xl font-bold tabular leading-none">{money(price ?? 0)}</p>
+                <p className="text-xs text-[var(--dim)] mt-1">{listingType === "fixed" ? "Fixed price · Buy it now" : `${listing.bidCount} bid${listing.bidCount === 1 ? "" : "s"}${listing.reservePrice != null ? (listing.reserveMet ? " · Reserve met" : " · Reserve not met") : " · No reserve"}`}</p>
+                {listingType === "auction" && !listing.isEnded && listing.buyNowPrice != null && (listing.currentBid == null || listing.buyNowPrice > listing.currentBid) && <p className="text-xs font-semibold mt-1">Buy Now {money(listing.buyNowPrice)}</p>}
+              </>
+            )}
           </div>
           <div className={`text-right ${cd.ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}`}>
-            <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Auction" : "Time left"}</p>
+            <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Ended" : "Time left"}</p>
             <p className="font-display text-xl font-semibold tabular leading-none">{cd.label}</p>
           </div>
         </div>
-        <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`Bid on ${listing.year} ${listing.make} ${listing.model}`}>
-          {listing.isEnded ? "View result" : "View & bid"}
+        <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`${listingType === "trade" ? "Propose a trade for" : listingType === "fixed" ? "Buy" : "Bid on"} ${listing.year} ${listing.make} ${listing.model}`}>
+          {listing.isEnded ? "View result" : listingType === "trade" ? "View & propose a trade" : listingType === "fixed" ? "View & buy it now" : "View & bid"}
         </button>
       </div>
     </article>
@@ -151,7 +186,7 @@ function AlertSignup() {
       onSubmit={(e) => { e.preventDefault(); setErr(""); mut.mutate(email.trim()); }}
     >
       <p className="font-display text-xl font-bold uppercase">Never miss a new listing</p>
-      <p className="text-sm text-[var(--dim)] mt-1">Get an email the moment a car is added to the auction. No account, no spam — one email per new car.</p>
+      <p className="text-sm text-[var(--dim)] mt-1">Get an email the moment a car is added to AuctionFloor. No account, no spam — one email per new car.</p>
       <div className="flex flex-col sm:flex-row gap-2 mt-3">
         <label htmlFor="alert-email" className="sr-only">Email address for new-listing alerts</label>
         <input id="alert-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base" />
@@ -296,6 +331,20 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
     },
     onError: (e) => { setConfirmBuyNow(false); setMsg({ kind: "err", text: e instanceof Error ? e.message : "Buy Now failed — try again or place a bid." }); },
   });
+  // Trade proposal (trade-only listings): the buyer offers something in
+  // trade. No deposit, no money — the seller gets the offer by email/text.
+  const [tradeOffer, setTradeOffer] = useState("");
+  const tradeMut = useMutation({
+    mutationFn: () => api.proposeTrade({ listingId: id, proposerName: bidderName.trim(), proposerPhone: bidderPhone.trim(), proposerEmail: bidderEmail.trim(), offerText: tradeOffer.trim() }),
+    onSuccess: () => {
+      localStorage.setItem("bidderName", bidderName.trim());
+      localStorage.setItem("bidderPhone", bidderPhone.trim());
+      localStorage.setItem("bidderEmail", bidderEmail.trim());
+      setTradeOffer("");
+      setMsg({ kind: "ok", text: "Trade proposal sent — the seller has your name and contact info and will reach out if they're interested." });
+    },
+    onError: (e) => setMsg({ kind: "err", text: e instanceof Error ? e.message : "Couldn't send the trade proposal — try again." }),
+  });
   const deleteMut = useMutation({
     mutationFn: () => api.deleteListing({ id }),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["auctions"] }); onClose(); },
@@ -340,6 +389,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
   if (detail.error || !detail.data) return <div className="p-6 text-center"><p className="text-[var(--danger)]">Couldn't load this auction.</p><button type="button" onClick={onClose} className="mt-3 underline">Back to auctions</button></div>;
 
   const { listing, bids } = detail.data as Detail;
+  const listingType = listing.listingType ?? "auction";
   const cd = countdown(listing.endsAt, now);
   const price = listing.currentBid ?? listing.startingPrice;
   const minBid = listing.currentBid != null ? listing.currentBid + 1 : listing.startingPrice;
@@ -367,7 +417,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 text-sm">
-            {[["Mileage", `${listing.mileage.toLocaleString()} mi`], ["Condition", listing.condition], ["Title", listing.titleStatus], ["Ends", new Date(listing.endsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]].map(([k, v]) => (
+            {[[ "Mileage", `${listing.mileage.toLocaleString()} mi`], ["Condition", listing.condition], ["Title", listing.titleStatus], [listingType === "auction" ? "Ends" : "Listed until", new Date(listing.endsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]].map(([k, v]) => (
               <div key={k} className="bg-[var(--surface2)] rounded-xl p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{k}</p><p className="font-semibold mt-0.5">{v}</p></div>
             ))}
           </div>
@@ -377,12 +427,22 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
 
           <div className="mt-6 border-t border-[var(--border)] pt-5 flex flex-wrap gap-6 items-end justify-between">
             <div>
-              <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{listing.currentBid != null ? "Current bid" : "Starting bid"}</p>
-              <p className="font-display text-5xl font-bold tabular leading-none">{money(price)}</p>
-              <p className="text-sm text-[var(--dim)] mt-1">{listing.bidCount} bid{listing.bidCount === 1 ? "" : "s"}{listing.highBidder ? ` · High bidder: ${listing.highBidder}` : ""}{listing.reservePrice != null ? (listing.reserveMet ? " · Reserve met" : " · Reserve not yet met") : " · No reserve"}</p>
+              {listingType === "trade" ? (
+                <>
+                  <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Trade only — no cash price</p>
+                  <p className="font-display text-4xl font-bold leading-none">Seller is looking for:</p>
+                  <p className="text-lg font-semibold mt-1">{listing.tradeFor || "a trade — make an offer"}</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{listingType === "fixed" ? "Price" : listing.currentBid != null ? "Current bid" : "Starting bid"}</p>
+                  <p className="font-display text-5xl font-bold tabular leading-none">{money(price)}</p>
+                  <p className="text-sm text-[var(--dim)] mt-1">{listingType === "fixed" ? "Fixed price — no bidding. Buy it now and it's yours." : `${listing.bidCount} bid${listing.bidCount === 1 ? "" : "s"}${listing.highBidder ? ` · High bidder: ${listing.highBidder}` : ""}${listing.reservePrice != null ? (listing.reserveMet ? " · Reserve met" : " · Reserve not yet met") : " · No reserve"}`}</p>
+                </>
+              )}
             </div>
             <div className={cd.ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}>
-              <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Auction ended" : "Time left"}</p>
+              <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Listing ended" : "Time left"}</p>
               <p className="font-display text-4xl font-bold tabular leading-none">{cd.label}</p>
             </div>
           </div>
@@ -404,7 +464,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                 </>
               ) : (
                 <>
-                  <p className="text-sm text-[var(--dim)] mt-1">{listing.bidCount === 0 ? "No bids — this one didn't sell. Ask the site owner to relist it." : listing.reservePrice != null && !listing.reserveMet ? `High bid was ${money(price)} but the reserve wasn't met — no sale, and no fees are owed.` : `Winner: ${listing.highBidder} at ${money(price)}. Seller and winner arrange payment and pickup directly.`}</p>
+                  <p className="text-sm text-[var(--dim)] mt-1">{listingType === "trade" ? "No trade proposals came in — ask the site owner to relist it." : listing.bidCount === 0 ? "No bids — this one didn't sell. Ask the site owner to relist it." : listing.reservePrice != null && !listing.reserveMet ? `High bid was ${money(price)} but the reserve wasn't met — no sale, and no fees are owed.` : `Winner: ${listing.highBidder} at ${money(price)}. Seller and winner arrange payment and pickup directly.`}</p>
                   {ownerStatus.data?.isOwner && (
                     <div className="mt-4">
                       {!showRelist ? (
@@ -429,23 +489,29 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                           <p className="text-xs text-[var(--dim)] mt-1">A fresh listing is created with the same details, photos, and seller info — and a new clock. The old listing stays here as history. Adjust the prices or length first if you want.</p>
                           <div className="grid sm:grid-cols-2 gap-3 mt-3">
                             <div>
-                              <label htmlFor="relist-duration" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Auction length</label>
+                              <label htmlFor="relist-duration" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">{listingType === "auction" ? "Auction length" : "Listing length"}</label>
                               <select id="relist-duration" value={relistDuration} onChange={(e) => setRelistDuration(e.target.value)} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base">
                                 <option value="24">1 day</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option>
                               </select>
                             </div>
-                            <div>
-                              <label htmlFor="relist-start" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Starting bid ($)</label>
-                              <input id="relist-start" type="number" inputMode="numeric" min={1} step={1} value={relistStart} onChange={(e) => setRelistStart(e.target.value)} required className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
-                            </div>
-                            <div>
-                              <label htmlFor="relist-reserve" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Reserve price ($) — optional</label>
-                              <input id="relist-reserve" type="number" inputMode="numeric" min={0} step={1} value={relistReserve} onChange={(e) => setRelistReserve(e.target.value)} placeholder="No reserve" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
-                            </div>
-                            <div>
-                              <label htmlFor="relist-buynow" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Buy Now price ($) — optional</label>
-                              <input id="relist-buynow" type="number" inputMode="numeric" min={0} step={1} value={relistBuyNow} onChange={(e) => setRelistBuyNow(e.target.value)} placeholder="No Buy Now" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
-                            </div>
+                            {listingType !== "trade" && (
+                              <div>
+                                <label htmlFor="relist-start" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">{listingType === "fixed" ? "Price ($)" : "Starting bid ($)"}</label>
+                                <input id="relist-start" type="number" inputMode="numeric" min={1} step={1} value={relistStart} onChange={(e) => setRelistStart(e.target.value)} required className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
+                              </div>
+                            )}
+                            {listingType === "auction" && (
+                              <>
+                                <div>
+                                  <label htmlFor="relist-reserve" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Reserve price ($) — optional</label>
+                                  <input id="relist-reserve" type="number" inputMode="numeric" min={0} step={1} value={relistReserve} onChange={(e) => setRelistReserve(e.target.value)} placeholder="No reserve" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
+                                </div>
+                                <div>
+                                  <label htmlFor="relist-buynow" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Buy Now price ($) — optional</label>
+                                  <input id="relist-buynow" type="number" inputMode="numeric" min={0} step={1} value={relistBuyNow} onChange={(e) => setRelistBuyNow(e.target.value)} placeholder="No Buy Now" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
+                                </div>
+                              </>
+                            )}
                           </div>
                           <div className="flex flex-wrap gap-2 mt-4">
                             <button type="submit" disabled={relistMut.isPending} className="px-6 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase disabled:opacity-50" aria-label="Confirm relist">
@@ -461,6 +527,71 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                 </>
               )}
             </div>
+          ) : listingType === "trade" ? (
+            <form className="mt-5" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!bidderName.trim() || !bidderPhone.trim() || !bidderEmail.trim() || !tradeOffer.trim()) { setMsg({ kind: "err", text: "Fill in your name, mobile phone, email, and what you're offering first." }); return; } setMsg(null); tradeMut.mutate(); }}>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="bidder-name" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your name</label>
+                  <input id="bidder-name" value={bidderName} onChange={(e) => setBidderName(e.target.value)} required placeholder="e.g. Charles M." className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+                <div>
+                  <label htmlFor="bidder-phone" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your mobile phone (required — for texts)</label>
+                  <input id="bidder-phone" type="tel" value={bidderPhone} onChange={(e) => setBidderPhone(e.target.value)} required placeholder="So the seller can reach you" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+                <div>
+                  <label htmlFor="bidder-email" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your email (required)</label>
+                  <input id="bidder-email" type="email" value={bidderEmail} onChange={(e) => setBidderEmail(e.target.value)} onBlur={() => void checkVerified(bidderEmail)} required placeholder="you@example.com" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+              </div>
+              <div className="mt-3">
+                <label htmlFor="trade-offer" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">What are you offering in trade?</label>
+                <textarea id="trade-offer" required rows={3} value={tradeOffer} onChange={(e) => setTradeOffer(e.target.value)} placeholder="e.g. A running 2008 Silverado 1500, plus $500 cash…" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+              </div>
+              <p className="text-xs text-[var(--dim)] mt-2">Your proposal goes straight to the seller by text and email, with your name and contact info. No payment goes through AuctionFloor on a trade — that's between you and the seller.</p>
+              <button type="submit" disabled={tradeMut.isPending} className="mt-3 px-8 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase tracking-wide disabled:opacity-50" aria-label="Send trade proposal">
+                {tradeMut.isPending ? "Sending…" : "Send trade proposal"}
+              </button>
+              {msg && <p role="status" className={`mt-3 text-sm font-semibold ${msg.kind === "ok" ? "text-green-600" : "text-[var(--danger)]"}`}>{msg.text}</p>}
+            </form>
+          ) : listingType === "fixed" ? (
+            <>
+              <div className="mt-5 grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="bidder-name" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your name</label>
+                  <input id="bidder-name" value={bidderName} onChange={(e) => setBidderName(e.target.value)} required placeholder="e.g. Charles M." className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+                <div>
+                  <label htmlFor="bidder-phone" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your mobile phone (required — for texts)</label>
+                  <input id="bidder-phone" type="tel" value={bidderPhone} onChange={(e) => setBidderPhone(e.target.value)} required placeholder="So the seller can reach you" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+                <div>
+                  <label htmlFor="bidder-email" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Your email (required)</label>
+                  <input id="bidder-email" type="email" value={bidderEmail} onChange={(e) => setBidderEmail(e.target.value)} onBlur={() => void checkVerified(bidderEmail)} required placeholder="you@example.com" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base" />
+                </div>
+              </div>
+              <p className="text-xs text-[var(--dim)] mt-2">Fill in your name, mobile phone, and email — the seller needs them to reach you — then buy it below.</p>
+              {listing.buyNowPrice != null && (
+                <div className="mt-5 bg-[var(--surface2)] rounded-xl p-4">
+                  <p className="font-display text-2xl font-semibold uppercase">Buy it now — {money(listing.buyNowPrice)}</p>
+                  <p className="text-sm text-[var(--dim)] mt-1">One set price, no bidding. You'll be invoiced {moneyCents((listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)) * 100 + adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} total ({money(listing.buyNowPrice)} + {money(buyerFeeFor(listing.buyNowPrice))} buyer fee + {moneyCents(adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} administrative fee), payable by card through Stripe — same as winning an auction. Fill in your name, phone, and email above first.</p>
+                  <button
+                    type="button"
+                    disabled={buyNowMut.isPending}
+                    onClick={() => {
+                      if (!bidderName.trim() || !bidderPhone.trim() || !bidderEmail.trim()) { setMsg({ kind: "err", text: "Fill in your name, mobile phone, and email above first — the seller needs them to reach you." }); return; }
+                      if (!confirmBuyNow) { setConfirmBuyNow(true); return; }
+                      setMsg(null); buyNowMut.mutate();
+                    }}
+                    className="mt-3 w-full sm:w-auto px-8 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase tracking-wide disabled:opacity-50"
+                    aria-label={`Buy now for ${money(listing.buyNowPrice)}`}
+                  >
+                    {buyNowMut.isPending ? "Buying…" : confirmBuyNow ? `Tap again to confirm — buy for ${money(listing.buyNowPrice)}` : `Buy it now for ${money(listing.buyNowPrice)}`}
+                  </button>
+                  {confirmBuyNow && <p className="text-xs text-[var(--dim)] mt-2">This buys the car at the listed price and invoices you the total above.</p>}
+                </div>
+              )}
+              {msg && <p role="status" className={`mt-3 text-sm font-semibold ${msg.kind === "ok" ? "text-green-600" : "text-[var(--danger)]"}`}>{msg.text}</p>}
+            </>
           ) : (
             <>
             <form className="mt-5" onSubmit={(e: FormEvent) => { e.preventDefault(); setMsg(null); bidMut.mutate(); }}>
@@ -531,6 +662,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
             </>
           )}
 
+          {listingType === "auction" && (
           <div className="mt-7">
             <h3 className="font-display text-2xl font-semibold uppercase">Bid history</h3>
             {bids.length === 0 ? <p className="text-sm text-[var(--dim)] mt-2">No bids yet — the first one takes it at the starting price.</p> : (
@@ -556,6 +688,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
               </ul>
             )}
           </div>
+          )}
 
           <div className="mt-7 pt-4 border-t border-[var(--border)]">
             {!confirmDelete ? (
@@ -581,7 +714,7 @@ const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 function SellForm({ onDone }: { onDone: (id: number) => void }) {
   const queryClient = useQueryClient();
-  const [f, setF] = useState({ year: new Date().getFullYear().toString(), make: "", model: "", trim: "", mileage: "", condition: CONDITIONS[0] as string, titleStatus: TITLES[0] as string, location: "", zipCode: "", description: "", sellerName: "", sellerPhone: "", sellerEmail: "", startingPrice: "", reservePrice: "", buyNowPrice: "", duration: "72", privateSeller: false, noMechanicalIssues: false });
+  const [f, setF] = useState({ year: new Date().getFullYear().toString(), make: "", model: "", trim: "", mileage: "", condition: CONDITIONS[0] as string, titleStatus: TITLES[0] as string, location: "", zipCode: "", description: "", sellerName: "", sellerPhone: "", sellerEmail: "", listingType: "auction" as string, tradeFor: "", startingPrice: "", reservePrice: "", buyNowPrice: "", duration: "72", privateSeller: false, noMechanicalIssues: false });
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [photoErr, setPhotoErr] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -641,7 +774,8 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
       sellerName: f.sellerName, sellerPhone: f.sellerPhone, sellerEmail: f.sellerEmail,
       privateSeller: f.privateSeller,
       noMechanicalIssuesConfirmed: f.noMechanicalIssues,
-      startingPrice: Number(f.startingPrice), reservePrice: f.reservePrice ? Number(f.reservePrice) : 0, buyNowPrice: f.buyNowPrice ? Number(f.buyNowPrice) : 0, durationHours: Number(f.duration),
+      listingType: f.listingType, tradeFor: f.tradeFor,
+      startingPrice: f.listingType === "trade" ? 0 : Number(f.startingPrice), reservePrice: f.listingType === "auction" && f.reservePrice ? Number(f.reservePrice) : 0, buyNowPrice: f.listingType === "auction" && f.buyNowPrice ? Number(f.buyNowPrice) : 0, durationHours: Number(f.duration),
     }),
     onSuccess: (r) => { queryClient.invalidateQueries({ queryKey: ["auctions"] }); onDone(r.id); },
     onError: (e) => setErr(e instanceof Error ? e.message : "Couldn't create the listing — check the fields and try again."),
@@ -652,8 +786,20 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
 
   return (
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); setErr(""); mut.mutate(); }} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-6 pb-6">
-      <h2 className="font-display text-3xl font-bold uppercase">List a car for auction</h2>
-      <p className="text-sm text-[var(--dim)] mt-1">Anyone can list. It goes live the moment you submit, and bidding stays open until the clock runs out. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. The buyer is invoiced the winning bid plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe (live account — real card payments), and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406.</p>
+      <h2 className="font-display text-3xl font-bold uppercase">{f.listingType === "trade" ? "List a car for trade" : f.listingType === "fixed" ? "List a car for sale" : "List a car for auction"}</h2>
+      <p className="text-sm text-[var(--dim)] mt-1">{f.listingType === "trade" ? "Anyone can list. It goes live the moment you submit. There's no cash price — buyers offer you a trade, and their proposal comes straight to you by text and email. No payment goes through AuctionFloor on a trade. Your mobile phone and email are required so buyers can reach you. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406." : f.listingType === "fixed" ? "Anyone can list. It goes live the moment you submit at one set price — no bidding. A buyer clicks Buy It Now and gets invoiced the price plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe, and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406." : "Anyone can list. It goes live the moment you submit, and bidding stays open until the clock runs out. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. The buyer is invoiced the winning bid plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe (live account — real card payments), and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406."}</p>
+      <div className="grid sm:grid-cols-3 gap-3 mt-4" role="radiogroup" aria-label="How do you want to sell it?">
+        {([
+          ["auction", "Auction", "Bidding with a clock — highest bid wins"],
+          ["fixed", "Fixed price", "One set price — buyer clicks Buy It Now"],
+          ["trade", "Trade only", "No cash price — buyers offer a trade"],
+        ] as const).map(([value, label, hint]) => (
+          <button key={value} type="button" role="radio" aria-checked={f.listingType === value} onClick={() => setF((s) => ({ ...s, listingType: value }))} className={`text-left rounded-xl border-2 px-4 py-3 ${f.listingType === value ? "border-[var(--accent-strong)] bg-[var(--bg)]" : "border-[var(--border)] bg-[var(--bg)]"}`}>
+            <span className="block font-display text-xl font-bold uppercase">{label}</span>
+            <span className="block text-xs text-[var(--dim)] mt-0.5">{hint}</span>
+          </button>
+        ))}
+      </div>
       <div className="grid sm:grid-cols-3 gap-4 mt-5">
         <div><label htmlFor="sf-year" className={labelCls}>Year</label><input id="sf-year" type="number" required min={1900} max={2030} value={f.year} onChange={set("year")} className={inputCls} /></div>
         <div><label htmlFor="sf-make" className={labelCls}>Make</label><input id="sf-make" required value={f.make} onChange={set("make")} placeholder="Ford" className={inputCls} /></div>
@@ -673,18 +819,26 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
           </div>
         )}
         <div><label htmlFor="sf-title" className={labelCls}>Title status</label><select id="sf-title" value={f.titleStatus} onChange={set("titleStatus")} className={inputCls}>{TITLES.map((t) => <option key={t}>{t}</option>)}</select></div>
-        <div><label htmlFor="sf-duration" className={labelCls}>Auction length</label><select id="sf-duration" value={f.duration} onChange={set("duration")} className={inputCls}><option value="24">1 day</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></div>
-        <div><label htmlFor="sf-start" className={labelCls}>Starting bid ($)</label><input id="sf-start" type="number" required min={1} value={f.startingPrice} onChange={set("startingPrice")} placeholder="500" className={inputCls} /></div>
-        <div><label htmlFor="sf-reserve" className={labelCls}>Reserve price ($) — optional</label><input id="sf-reserve" type="number" min={0} value={f.reservePrice} onChange={set("reservePrice")} placeholder="Leave blank for no reserve" className={inputCls} /></div>
-        <div><label htmlFor="sf-buynow" className={labelCls}>Buy Now price ($) — optional</label><input id="sf-buynow" type="number" min={0} value={f.buyNowPrice} onChange={set("buyNowPrice")} placeholder="Leave blank for auction only" className={inputCls} /><p className="text-xs text-[var(--dim)] mt-1">If set, any buyer can end the auction early by paying this price. Must be at least the starting bid.</p></div>
+        <div><label htmlFor="sf-duration" className={labelCls}>Listing length</label><select id="sf-duration" value={f.duration} onChange={set("duration")} className={inputCls}><option value="24">1 day</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></div>
+        {f.listingType === "trade" ? (
+          <div className="sm:col-span-2"><label htmlFor="sf-tradefor" className={labelCls}>What are you looking for in trade?</label><input id="sf-tradefor" required maxLength={500} value={f.tradeFor} onChange={set("tradeFor")} placeholder="e.g. A running truck, a 4-wheeler, or a boat" className={inputCls} /></div>
+        ) : f.listingType === "fixed" ? (
+          <div><label htmlFor="sf-start" className={labelCls}>Price ($)</label><input id="sf-start" type="number" required min={1} value={f.startingPrice} onChange={set("startingPrice")} placeholder="2500" className={inputCls} /><p className="text-xs text-[var(--dim)] mt-1">One set price — the buyer pays this plus their buyer fee and administrative fee.</p></div>
+        ) : (
+          <>
+            <div><label htmlFor="sf-start" className={labelCls}>Starting bid ($)</label><input id="sf-start" type="number" required min={1} value={f.startingPrice} onChange={set("startingPrice")} placeholder="500" className={inputCls} /></div>
+            <div><label htmlFor="sf-reserve" className={labelCls}>Reserve price ($) — optional</label><input id="sf-reserve" type="number" min={0} value={f.reservePrice} onChange={set("reservePrice")} placeholder="Leave blank for no reserve" className={inputCls} /></div>
+            <div><label htmlFor="sf-buynow" className={labelCls}>Buy Now price ($) — optional</label><input id="sf-buynow" type="number" min={0} value={f.buyNowPrice} onChange={set("buyNowPrice")} placeholder="Leave blank for auction only" className={inputCls} /><p className="text-xs text-[var(--dim)] mt-1">If set, any buyer can end the auction early by paying this price. Must be at least the starting bid.</p></div>
+          </>
+        )}
         <div><label htmlFor="sf-seller" className={labelCls}>Your name (seller)</label><input id="sf-seller" required value={f.sellerName} onChange={set("sellerName")} placeholder={f.privateSeller ? "Only the winning buyer will see this" : "Shown on the listing"} className={inputCls} /></div>
         <div className="sm:col-span-3 flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
           <button type="button" role="switch" aria-checked={f.privateSeller} aria-label="Stay private during the auction" onClick={() => setF((s) => ({ ...s, privateSeller: !s.privateSeller }))} className={`mt-0.5 shrink-0 w-11 h-6 rounded-full relative transition-colors ${f.privateSeller ? "bg-[var(--accent-strong)]" : "bg-[var(--border)]"}`}>
             <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.privateSeller ? "left-[22px]" : "left-0.5"}`} />
           </button>
           <span>
-            <span className="block text-sm font-semibold">Stay private during the auction</span>
-            <span className="block text-xs text-[var(--dim)] mt-0.5">Your name won't show on the listing — it will show as "Private seller" instead. Only the winning buyer learns who you are, in the win message and checkout. Your phone and email are still required so the winner can reach you.</span>
+            <span className="block text-sm font-semibold">Stay private while it's listed</span>
+            <span className="block text-xs text-[var(--dim)] mt-0.5">Your name won't show on the listing — it will show as "Private seller" instead. Only the buyer learns who you are, once the deal is made. Your phone and email are still required so the buyer can reach you.</span>
           </span>
         </div>
         <div><label htmlFor="sf-phone" className={labelCls}>Your mobile phone (required — for texts)</label><input id="sf-phone" type="tel" required value={f.sellerPhone} onChange={set("sellerPhone")} placeholder="So the winner can reach you" className={inputCls} /></div>
@@ -724,8 +878,8 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
       </div>
       <div className="mt-4"><label htmlFor="sf-desc" className={labelCls}>Description — be honest about what it needs</label><textarea id="sf-desc" required rows={4} value={f.description} onChange={set("description")} placeholder="What runs, what doesn't, what's been replaced, any rust, leaks, or warning lights…" className={inputCls} /></div>
       {err && <p role="alert" className="mt-3 text-sm font-semibold text-[var(--danger)]">{err}</p>}
-      <button type="submit" disabled={mut.isPending} className="mt-5 w-full sm:w-auto px-8 py-3.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-2xl font-bold uppercase tracking-wide disabled:opacity-50" aria-label="Start the auction">
-        {mut.isPending ? "Listing…" : "Start the auction"}
+      <button type="submit" disabled={mut.isPending} className="mt-5 w-full sm:w-auto px-8 py-3.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-2xl font-bold uppercase tracking-wide disabled:opacity-50" aria-label={f.listingType === "trade" ? "List it for trade" : f.listingType === "fixed" ? "List it for sale" : "Start the auction"}>
+        {mut.isPending ? "Listing…" : f.listingType === "trade" ? "List it for trade" : f.listingType === "fixed" ? "List it for sale" : "Start the auction"}
       </button>
     </form>
   );
@@ -1333,39 +1487,38 @@ export function App() {
   const [search, setSearch] = useState("");
   const [condition, setCondition] = useState("");
   const [sort, setSort] = useState<"ending" | "price_low" | "price_high" | "newest">("ending");
-  const [view, setView] = useState<{ kind: "floor" } | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" }>(() => {
-    // A shared link straight to a car opens that car's detail view.
-    const id = listingIdFromPath(window.location.pathname);
-    return id ? { kind: "detail", id } : { kind: "floor" };
-  });
+  const [view, setView] = useState<AppView>(() => viewFromPath(window.location.pathname));
   // Shown on the floor when a listing link didn't resolve.
   const [notFoundNotice, setNotFoundNotice] = useState(false);
   const [depositReturn, setDepositReturn] = useState<{ sessionId: string; listingId: number } | { cancelled: true; listingId: number } | null>(null);
+  // Which marketplace section the floor is showing. Detail/sell/messages/
+  // mybids views aren't sections — the floor query just isn't used there.
+  const section: SectionView["kind"] = view.kind === "forsale" || view.kind === "steals" || view.kind === "trades" ? view.kind : "floor";
 
   // Navigation keeps the URL in sync with the view: a listing pushes
-  // /listing/:id, everything else is "/". Browser back/forward
-  // (popstate) re-reads the URL and shows the matching view.
-  function openListing(id: number) {
-    setNotFoundNotice(false);
-    setView({ kind: "detail", id });
-    const url = `/listing/${id}`;
+  // /listing/:id, a section pushes its page URL, everything else is "/".
+  // Browser back/forward (popstate) re-reads the URL and shows the
+  // matching view.
+  function goTo(next: AppView) {
+    setView(next);
+    const url = pathForView(next);
     if (window.location.pathname !== url) window.history.pushState({}, "", url);
     window.scrollTo({ top: 0 });
   }
-  function goHome() {
-    setView({ kind: "floor" });
-    if (window.location.pathname !== "/") window.history.pushState({}, "", "/");
-    window.scrollTo({ top: 0 });
+  function openListing(id: number) {
+    setNotFoundNotice(false);
+    goTo({ kind: "detail", id });
   }
-  function goToView(kind: "sell" | "messages" | "mybids") {
-    setView({ kind });
-    if (window.location.pathname !== "/") window.history.pushState({}, "", "/");
+  function goHome() {
+    goTo({ kind: "floor" });
+  }
+  function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades") {
+    goTo({ kind });
   }
   useEffect(() => {
     const onPop = () => {
-      const id = listingIdFromPath(window.location.pathname);
       setNotFoundNotice(false);
-      setView(id ? { kind: "detail", id } : { kind: "floor" });
+      setView(viewFromPath(window.location.pathname));
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -1388,9 +1541,10 @@ export function App() {
     window.history.replaceState({}, "", `/listing/${listingId}`);
   }, []);
 
+  const sectionListingType = section === "forsale" ? "fixed" : section === "trades" ? "trade" : section === "steals" ? "all" : "auction";
   const auctions = useQuery({
-    queryKey: ["auctions", { search, filter, condition, sort }],
-    queryFn: () => api.listAuctions({ search, filter, condition, sort }),
+    queryKey: ["auctions", { search, filter, condition, sort, section }],
+    queryFn: () => api.listAuctions({ search, filter, condition, sort, listingType: sectionListingType }),
     refetchInterval: 15000,
   });
   const queryClient = useQueryClient();
@@ -1399,9 +1553,15 @@ export function App() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["auctions"] }),
   });
 
-  const listings = auctions.data?.listings ?? [];
+  // Steals & Deals is a price cut across auctions and fixed-price cars —
+  // trade-only cars have no price, so they never qualify.
+  const listings = useMemo(() => {
+    const all = auctions.data?.listings ?? [];
+    if (section !== "steals") return all;
+    return all.filter((l) => (l.listingType ?? "auction") !== "trade" && (l.currentBid ?? l.startingPrice) <= STEALS_MAX_PRICE);
+  }, [auctions.data, section]);
   const stats = auctions.data?.stats;
-  const featured = useMemo(() => (filter === "live" && !search ? listings[0] : undefined), [listings, filter, search]);
+  const featured = useMemo(() => (section === "floor" && filter === "live" && !search ? listings[0] : undefined), [listings, filter, search, section]);
   const gridListings = featured ? listings.slice(1) : listings;
 
   const tabs: { key: typeof filter; label: string }[] = [
@@ -1423,7 +1583,7 @@ export function App() {
             <button type="button" onClick={() => goToView("messages")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Open messages">
               Messages
             </button>
-            <button type="button" onClick={() => goToView("sell")} className="px-3 sm:px-4 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Sell a car — list it for auction">
+            <button type="button" onClick={() => goToView("sell")} className="px-3 sm:px-4 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Sell a car — list it for auction, sale, or trade">
               + Sell a car
             </button>
           </div>
@@ -1450,6 +1610,24 @@ export function App() {
           </div>
         ) : (
           <>
+            <nav className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 mb-4" aria-label="Marketplace sections">
+              {([
+                ["floor", "Auctions"],
+                ["forsale", "For Sale"],
+                ["steals", "Steals & Deals"],
+                ["trades", "Trades Only"],
+              ] as const).map(([key, label]) => (
+                <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => (key === "floor" ? goHome() : goToView(key))} className={`shrink-0 px-4 py-2 rounded-full font-display text-lg font-semibold uppercase tracking-wide ${section === key ? "bg-[var(--text)] text-[var(--bg)]" : "bg-[var(--surface)] border border-[var(--border)]"}`}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+            {section !== "floor" && (
+              <div className="mb-4">
+                <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase leading-none">{section === "forsale" ? "For Sale" : section === "steals" ? "Steals & Deals" : "Trades Only"}</h1>
+                <p className="text-sm text-[var(--dim)] mt-1">{section === "forsale" ? "Set price, no auction — buy it now at the listed price." : section === "steals" ? `Every live car at ${money(STEALS_MAX_PRICE)} or less — auctions and fixed-price cars.` : "No cash price — offer something in trade and work it out with the seller."}</p>
+              </div>
+            )}
             {notFoundNotice && (
               <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
                 <p className="text-sm"><strong>That listing isn't here anymore</strong> — it may have ended or been removed. Here are the cars on the floor now.</p>
@@ -1502,8 +1680,8 @@ export function App() {
               : auctions.error ? <p className="py-16 text-center text-[var(--danger)]">Couldn't load auctions. <button type="button" className="underline" onClick={() => auctions.refetch()} aria-label="Retry loading auctions">Retry</button></p>
               : listings.length === 0 ? (
                 <div className="py-14 text-center bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-2xl mt-6 px-6">
-                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : "The floor is empty"}</p>
-                  <p className="text-[var(--dim)] mt-2 max-w-md mx-auto">{filter === "watched" ? "Tap ☆ Watch on any car and it'll wait for you here." : "No cars match right now. Be the first to put one on the block — listing is free and takes about two minutes."}</p>
+                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : section === "steals" ? "No steals right now" : section === "forsale" ? "Nothing for sale yet" : section === "trades" ? "No trades listed yet" : "The floor is empty"}</p>
+                  <p className="text-[var(--dim)] mt-2 max-w-md mx-auto">{filter === "watched" ? "Tap ☆ Watch on any car and it'll wait for you here." : section === "floor" ? "No cars match right now. Be the first to put one on the block — listing is free and takes about two minutes." : "No cars match right now. List one yourself — it's free and takes about two minutes."}</p>
                   {filter !== "watched" && <button type="button" onClick={() => goToView("sell")} className="mt-5 px-6 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase" aria-label="List the first car">List a car</button>}
                 </div>
               ) : (
@@ -1540,6 +1718,7 @@ export function App() {
             <footer className="mt-10 text-sm text-[var(--dim)] leading-relaxed border-t border-[var(--border)] pt-4 pb-6">
               <p><strong className="text-[var(--text)]">How it works:</strong> anyone lists a car with a starting bid and a clock. Highest bid when the clock runs out wins (reserve must be met if the seller set one). If the seller set a Buy Now price, any buyer can end the auction early by paying it — same invoice, buyer fee, and administrative fee as winning a bid. Bids in the final 2 minutes extend the auction by 2 minutes so nobody gets sniped. First-time bidders verify their card with a one-time $10 refundable deposit — a temporary hold, never charged, that drops off automatically. Contact info — mobile phone and email — is required to list and to bid: the moment an auction is won, the buyer is invoiced by email, buyer and seller get each other's contact info, and the site owner gets the win and fee message too. The buyer pays the invoice by card on Stripe's secure checkout page, and the invoice counts as paid only once Stripe verifies it; when the car is picked up, both buyer and seller confirm the pickup in the checkout under Messages — and that's when the seller gets paid. Prefer delivery? Either side can ask the site owner to arrange delivery from seller to buyer from the same checkout. Delivery is priced per trip — no flat rate and no per-mile rate: the owner personally quotes the cost for the trip from the pickup and delivery addresses and notes entered, and that quoted price is shown to both buyer and seller in the checkout before either side agrees to it.</p>
               <p className="mt-2"><strong className="text-[var(--text)]">Fees when a car sells:</strong> selling is free — the seller pays no fee. The buyer pays 5% of the winning bid on anything under $5,000, and 2.5% on $5,000 or more, on top of the winning bid, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees.</p>
+              <p className="mt-2"><strong className="text-[var(--text)]">More ways to buy:</strong> For Sale cars have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Steals &amp; Deals is every live car at {money(STEALS_MAX_PRICE)} or less. Trades Only cars have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade.</p>
             </footer>
           </>
         )}

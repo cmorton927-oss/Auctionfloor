@@ -17,7 +17,7 @@ async function call(action: string, args: Record<string, unknown> = {}) {
 // Each method mirrors one original action. The client (App.tsx) calls
 // these exactly as it called the SDK actions.
 export const api = {
-  listAuctions: (args: { search?: string; filter?: string; condition?: string; sort?: string }) =>
+  listAuctions: (args: { search?: string; filter?: string; condition?: string; sort?: string; listingType?: string }) =>
     call("listAuctions", args) as Promise<{
       listings: any[];
       stats: { live: number; ended: number; totalBids: number; watched: number };
@@ -30,6 +30,8 @@ export const api = {
     call("placeBid", args) as Promise<{ ok?: boolean; extended?: boolean; newEndsAt?: string; needsDeposit?: boolean; checkoutUrl?: string; sessionId?: string }>,
   buyNow: (args: Record<string, unknown>) =>
     call("buyNow", args) as Promise<{ ok?: boolean; saleId?: number; accessToken?: string | null; amount?: number; needsDeposit?: boolean; checkoutUrl?: string; sessionId?: string }>,
+  proposeTrade: (args: Record<string, unknown>) =>
+    call("proposeTrade", args) as Promise<{ ok: true }>,
   bidderStatus: (args: { email: string }) => call("bidderStatus", args) as Promise<{ verified: boolean }>,
   confirmDeposit: (args: { sessionId: string }) =>
     call("confirmDeposit", args) as Promise<{ ok: boolean; alreadyConfirmed?: boolean; placed?: boolean; kind?: string; reason?: string; saleId?: number; accessToken?: string | null; amount?: number; extended?: boolean; newEndsAt?: string; listingId?: number | null }>,

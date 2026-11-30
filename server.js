@@ -72,9 +72,9 @@ async function listingCoverUrl(row) {
   return null;
 }
 
-// Dynamic sitemap: homepage + one URL per LIVE listing. Registered
-// before express.static so no file can shadow it (there is no static
-// sitemap.xml anymore — it was replaced by this route).
+// Dynamic sitemap: homepage + section pages + one URL per LIVE listing.
+// Registered before express.static so no file can shadow it (there is no
+// static sitemap.xml anymore — it was replaced by this route).
 app.get("/sitemap.xml", async (req, res) => {
   const homepageOnly = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${APP_URL}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`;
   try {
@@ -84,6 +84,9 @@ app.get("/sitemap.xml", async (req, res) => {
       .orderBy(asc(schema.listings.endsAt));
     const urls = [
       { loc: `${APP_URL}/`, changefreq: "daily", priority: "1.0" },
+      { loc: `${APP_URL}/for-sale`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/steals-and-deals`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/trades-only`, changefreq: "daily", priority: "0.9" },
       ...live.map((l) => ({ loc: `${APP_URL}/listing/${l.id}`, changefreq: "hourly", priority: "0.8" })),
     ];
     const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join("\n")}\n</urlset>\n`;

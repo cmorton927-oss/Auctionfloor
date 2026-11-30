@@ -26,6 +26,8 @@ export const listings = pgTable("listings", {
   startingPrice: integer("starting_price").notNull(),
   reservePrice: integer("reserve_price"),
   buyNowPrice: integer("buy_now_price"), // optional seller-set sell-now price; a buyer paying it ends the auction early
+  listingType: text("listing_type").notNull().default("auction"), // auction | fixed | trade — fixed = set price, no bidding (Buy Now at the price); trade = no price, buyers propose trades
+  tradeFor: text("trade_for"), // what the seller wants in trade (trade listings only)
   endsAt: timestamp("ends_at").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -35,6 +37,18 @@ export const listingPhotos = pgTable("listing_photos", {
   listingId: integer("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
   imagePath: text("image_path").notNull(), // local file under UPLOADS_DIR, served at /uploads/<name>
   position: integer("position").notNull().default(0), // 0 = main/cover photo shown on the listing card
+});
+
+// Buyer trade offers for a trade listing: stored so the owner can see
+// them, and emailed to the seller (and owner) when proposed.
+export const tradeProposals = pgTable("trade_proposals", {
+  id: serial("id").primaryKey(),
+  listingId: integer("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
+  proposerName: text("proposer_name").notNull(),
+  proposerPhone: text("proposer_phone"),
+  proposerEmail: text("proposer_email").notNull(),
+  offerText: text("offer_text").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const bids = pgTable("bids", {

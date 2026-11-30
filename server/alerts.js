@@ -44,13 +44,17 @@ function alertBody(listing, token) {
   const lines = [
     `New on AuctionFloor: ${title}`,
     ``,
-    `Starting bid: $${listing.startingPrice}`,
-    listing.buyNowPrice ? `Buy Now: $${listing.buyNowPrice}` : null,
+    listing.listingType === "trade"
+      ? `Trade only — the seller is looking for: ${listing.tradeFor || "a trade (see the listing)"}`
+      : listing.listingType === "fixed"
+        ? `Price: $${listing.startingPrice}`
+        : `Starting bid: $${listing.startingPrice}`,
+    listing.listingType === "auction" && listing.buyNowPrice ? `Buy Now: $${listing.buyNowPrice}` : null,
     `Condition: ${listing.condition}`,
     `Location: ${listing.location}${listing.zipCode ? ` ${listing.zipCode}` : ""}`,
     `Mileage: ${Number(listing.mileage).toLocaleString("en-US")} miles`,
     ``,
-    `See it and bid: ${APP_URL}/listing/${listing.id}`,
+    listing.listingType === "auction" ? `See it and bid: ${APP_URL}/listing/${listing.id}` : `See it: ${APP_URL}/listing/${listing.id}`,
     ``,
     `You're getting this because you signed up for new-listing alerts on AuctionFloor.`,
     `Stop these emails: ${APP_URL}/api/unsubscribeAlerts?token=${token}`,

@@ -21,7 +21,7 @@ import {
   saleTotalDueCents,
 } from "./fees.js";
 import { applyVerifiedStripePayment, createCheckoutForSale, finalizeEndedAuctions, releasePayoutIfReady } from "./finalize.js";
-import { buyerSellerOwnerEntries, emailConfigured, getOwnerSettingsRow, notifySaleParties, sendEmail } from "./notify.js";
+import { attemptDelivery, buyerSellerOwnerEntries, emailConfigured, getOwnerSettingsRow, notifySaleParties, sendEmail } from "./notify.js";
 import { createFirstOwner, loginOwner, logoutOwner, ownerCookieOptions, ownerExists, ownerFromRequest, OWNER_COOKIE } from "./auth.js";
 import { createDepositCheckoutSession, getStripe, retrieveCheckoutSession, stripeConfigured } from "./stripe.js";
 import { checkLocalRadius } from "./geo.js";
@@ -114,6 +114,8 @@ async function toListingOut(row, bidRows, watchedIds, sale, photoPaths = []) {
     privateSeller: row.privateSeller ?? false,
     noMechanicalIssuesConfirmed: row.noMechanicalIssuesConfirmed ?? false,
     buyNowPrice: row.buyNowPrice ?? null,
+    listingType: row.listingType ?? "auction",
+    tradeFor: row.tradeFor ?? null,
     startingPrice: row.startingPrice,
     reservePrice: row.reservePrice ?? null,
     reserveMet: row.reservePrice == null ? true : (currentBid != null && currentBid >= row.reservePrice),
@@ -229,6 +231,7 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
   const args = parseBody(z.object({
     search: z.string().default(""), filter: z.enum(["live", "ending", "ended", "watched", "all"]).default("live"),
     condition: z.string().default(""), sort: z.enum(["ending", "price_low", "price_high", "newest"]).default("ending"),
+    listingType: z.enum(["all", "auction", "fixed", "trade"]).default("all"),
   }), req.body);
   await finalizeEndedAuctions();
   const rows = await db.select().from(schema.listings).orderBy(asc(schema.listings.endsAt));
@@ -255,6 +258,7 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
   const q = args.search.trim().toLowerCase();
   if (q) filtered = filtered.filter((l) => `${l.year} ${l.make} ${l.model} ${l.trim ?? ""} ${l.location}`.toLowerCase().includes(q));
   if (args.condition) filtered = filtered.filter((l) => l.condition === args.condition);
+  if (args.listingType !== "all") filtered = filtered.filter((l) => l.listingType === args.listingType);
   if (args.filter === "live") filtered = filtered.filter((l) => !l.isEnded);
   if (args.filter === "ended") filtered = filtered.filter((l) => l.isEnded);
   if (args.filter === "watched") filtered = filtered.filter((l) => l.isWatched);
@@ -296,9 +300,11 @@ api.post("/createListing", asyncHandler(async (req, res) => {
     sellerName: z.string().min(1).max(80), sellerPhone: phoneField, sellerEmail: emailField,
     privateSeller: z.boolean().default(false),
     noMechanicalIssuesConfirmed: z.boolean().default(false),
-    startingPrice: z.number().int().min(1).max(10000000),
+    startingPrice: z.number().int().min(0).max(10000000),
     reservePrice: z.number().int().min(0).max(10000000).default(0),
     buyNowPrice: z.number().int().min(0).max(10000000).default(0),
+    listingType: z.enum(["auction", "fixed", "trade"]).default("auction"),
+    tradeFor: z.string().max(500).default(""),
     durationHours: z.number().int().min(1).max(24 * 14),
   }), req.body);
   // Photos: the `photos` array (up to 8) wins; the legacy single `photo`
@@ -320,8 +326,23 @@ api.post("/createListing", asyncHandler(async (req, res) => {
   if (args.condition === "Runs & drives" && !args.noMechanicalIssuesConfirmed) {
     throw new Error("A vehicle listed as Runs & drives needs the seller to confirm it has no mechanical issues.");
   }
-  if (args.buyNowPrice > 0 && args.buyNowPrice < args.startingPrice) {
-    throw new Error("The Buy Now price can't be lower than the starting bid.");
+  // Listing-type rules: fixed = one set price (Buy Now at that price, no
+  // reserve, no bidding); trade = no price at all, the seller names what
+  // they want in trade; auction = today's behavior.
+  let startingPrice = args.startingPrice;
+  let reservePrice = args.reservePrice > 0 ? args.reservePrice : null;
+  let buyNowPrice = args.buyNowPrice > 0 ? args.buyNowPrice : null;
+  const tradeFor = args.tradeFor.trim();
+  if (args.listingType === "trade") {
+    if (!tradeFor) throw new Error("Say what you're looking for in trade.");
+    startingPrice = 0; reservePrice = null; buyNowPrice = null;
+  } else {
+    if (startingPrice < 1) throw new Error("Enter a price for this vehicle.");
+    if (args.listingType === "fixed") {
+      reservePrice = null; buyNowPrice = startingPrice;
+    } else if (buyNowPrice != null && buyNowPrice < startingPrice) {
+      throw new Error("The Buy Now price can't be lower than the starting bid.");
+    }
   }
   const radius = checkLocalRadius(args.zipCode);
   if (!radius.ok) throw new Error(radius.reason);
@@ -333,7 +354,7 @@ api.post("/createListing", asyncHandler(async (req, res) => {
     sellerName: args.sellerName.trim(), sellerPhone: args.sellerPhone.trim(), sellerEmail: args.sellerEmail.trim(),
     privateSeller: args.privateSeller,
     noMechanicalIssuesConfirmed: args.noMechanicalIssuesConfirmed,
-    startingPrice: args.startingPrice, reservePrice: args.reservePrice > 0 ? args.reservePrice : null, buyNowPrice: args.buyNowPrice > 0 ? args.buyNowPrice : null, endsAt,
+    startingPrice, reservePrice, buyNowPrice, listingType: args.listingType, tradeFor: args.listingType === "trade" ? tradeFor : null, endsAt,
   }).returning({ id: schema.listings.id });
   if (!inserted[0]) throw new Error("Failed to create listing");
   if (savedPaths.length > 0) {
@@ -359,7 +380,7 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   const args = parseBody(z.object({
     listingId: z.number().int().positive(),
     durationHours: z.number().int().min(1).max(24 * 14),
-    startingPrice: z.number().int().min(1).max(10000000),
+    startingPrice: z.number().int().min(0).max(10000000),
     reservePrice: z.number().int().min(0).max(10000000).default(0),
     buyNowPrice: z.number().int().min(0).max(10000000).default(0),
   }), req.body);
@@ -370,8 +391,18 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   if (new Date(listing.endsAt).getTime() > Date.now()) throw new Error("That auction is still live — it can only be relisted once it ends.");
   const saleRows = await db.select().from(schema.sales).where(eq(schema.sales.listingId, args.listingId));
   if (saleRows.length > 0 && saleRows[0].status === "sold") throw new Error("That car already sold — it can't be relisted.");
-  if (args.buyNowPrice > 0 && args.buyNowPrice < args.startingPrice) {
-    throw new Error("The Buy Now price can't be lower than the starting bid.");
+  // A relist keeps the original's type: fixed relists at the set price
+  // (Buy Now = price), trade relists with no price and the same trade ask.
+  const listingType = listing.listingType ?? "auction";
+  let relistStarting = args.startingPrice;
+  let relistReserve = args.reservePrice > 0 ? args.reservePrice : null;
+  let relistBuyNow = args.buyNowPrice > 0 ? args.buyNowPrice : null;
+  if (listingType === "trade") {
+    relistStarting = 0; relistReserve = null; relistBuyNow = null;
+  } else {
+    if (relistStarting < 1) throw new Error("Enter a price for this vehicle.");
+    if (listingType === "fixed") { relistReserve = null; relistBuyNow = relistStarting; }
+    else if (relistBuyNow != null && relistBuyNow < relistStarting) throw new Error("The Buy Now price can't be lower than the starting bid.");
   }
   const radius = checkLocalRadius(listing.zipCode);
   if (!radius.ok) throw new Error(radius.reason);
@@ -402,7 +433,7 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
     sellerName: listing.sellerName, sellerPhone: listing.sellerPhone, sellerEmail: listing.sellerEmail,
     privateSeller: listing.privateSeller,
     noMechanicalIssuesConfirmed: listing.noMechanicalIssuesConfirmed,
-    startingPrice: args.startingPrice, reservePrice: args.reservePrice > 0 ? args.reservePrice : null, buyNowPrice: args.buyNowPrice > 0 ? args.buyNowPrice : null, endsAt,
+    startingPrice: relistStarting, reservePrice: relistReserve, buyNowPrice: relistBuyNow, listingType, tradeFor: listing.tradeFor ?? null, endsAt,
   }).returning({ id: schema.listings.id });
   if (!inserted[0]) throw new Error("Failed to relist — try again.");
   if (savedPaths.length > 0) {
@@ -410,7 +441,7 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   }
   notifyNewListing({
     id: inserted[0].id, year: listing.year, make: listing.make, model: listing.model, trim: listing.trim,
-    startingPrice: args.startingPrice, buyNowPrice: args.buyNowPrice > 0 ? args.buyNowPrice : null,
+    startingPrice: relistStarting, buyNowPrice: relistBuyNow, listingType, tradeFor: listing.tradeFor ?? null,
     condition: listing.condition, location: listing.location, zipCode: listing.zipCode, mileage: listing.mileage,
   }).catch(() => {});
   res.json({ id: inserted[0].id });
@@ -461,6 +492,7 @@ api.post("/placeBid", asyncHandler(async (req, res) => {
   const listing = rows[0];
   if (!listing) throw new Error("Listing not found");
   if (new Date(listing.endsAt).getTime() <= Date.now()) throw new Error("This auction has ended");
+  if ((listing.listingType ?? "auction") !== "auction") throw new Error("This listing isn't an auction — bidding isn't open on it.");
   const bidRows = await db.select().from(schema.bids).where(eq(schema.bids.listingId, args.listingId)).orderBy(desc(schema.bids.amount));
   const top = bidRows[0];
   const minimum = top ? top.amount + 1 : listing.startingPrice;
@@ -531,6 +563,55 @@ api.post("/buyNow", asyncHandler(async (req, res) => {
   const sale = saleRows[0];
   if (!sale || sale.status !== "sold") throw new Error("The Buy Now purchase couldn't be completed — try again or place a bid.");
   res.json({ ok: true, saleId: sale.id, accessToken: sale.accessToken ?? null, amount: sale.amount ?? listing.buyNowPrice });
+}));
+
+// Trade proposal: a buyer offers something in trade for a trade-only
+// listing. No money moves and no deposit is needed — the proposal is
+// stored and emailed to the seller (and the owner), who replies directly.
+api.post("/proposeTrade", asyncHandler(async (req, res) => {
+  const args = parseBody(z.object({
+    listingId: z.number().int().positive(),
+    proposerName: z.string().min(1).max(80), proposerPhone: phoneField, proposerEmail: emailField,
+    offerText: z.string().min(1).max(2000),
+  }), req.body);
+  const rows = await db.select().from(schema.listings).where(eq(schema.listings.id, args.listingId));
+  const listing = rows[0];
+  if (!listing) throw new Error("Listing not found");
+  if (new Date(listing.endsAt).getTime() <= Date.now()) throw new Error("This trade listing has ended");
+  if ((listing.listingType ?? "auction") !== "trade") throw new Error("This listing isn't trade-only");
+  await db.insert(schema.tradeProposals).values({
+    listingId: args.listingId,
+    proposerName: args.proposerName.trim(),
+    proposerPhone: args.proposerPhone.trim(),
+    proposerEmail: args.proposerEmail.trim(),
+    offerText: args.offerText.trim(),
+  });
+  const car = carName(listing);
+  const owner = await getOwnerSettingsRow();
+  const body = `Trade proposal for your ${car} on AuctionFloor.\n\n${args.proposerName.trim()} is offering:\n${args.offerText.trim()}\n\nReach them at ${args.proposerPhone.trim()} or ${args.proposerEmail.trim()} to work out the trade. No payment goes through AuctionFloor on a trade — that's between you and the buyer.`;
+  const recipients = [
+    { role: "seller", name: listing.sellerName, phone: listing.sellerPhone ?? null, email: listing.sellerEmail ?? null },
+    { role: "owner", name: owner?.ownerName ?? "Marketplace owner", phone: owner?.ownerPhone ?? null, email: owner?.ownerEmail ?? null },
+  ];
+  await db.insert(schema.messages).values(recipients.map((r) => ({
+    listingId: listing.id, saleId: null, recipientRole: r.role, recipientName: r.name,
+    recipientPhone: r.phone, recipientEmail: r.email, body, deliveryChannel: "in_app", sentAt: new Date(),
+  })));
+  const dispatches = [];
+  for (const r of recipients) {
+    if (r.phone) dispatches.push({ ...r, channel: "sms" });
+    if (r.email) dispatches.push({ ...r, channel: "email" });
+  }
+  if (dispatches.length) {
+    const inserted = await db.insert(schema.messages).values(
+      dispatches.map((d) => ({
+        listingId: listing.id, saleId: null, recipientRole: d.role, recipientName: d.name,
+        recipientPhone: d.phone ?? null, recipientEmail: d.email ?? null, body, deliveryChannel: d.channel,
+      })),
+    ).returning();
+    for (const row of inserted) attemptDelivery({ ...row, subject: `Trade proposal: ${car} — AuctionFloor` }).catch(() => {});
+  }
+  res.json({ ok: true });
 }));
 
 // Has this email completed the one-time $10 deposit? Lets the bid form
