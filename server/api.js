@@ -33,6 +33,10 @@ const phoneField = z.string().trim().min(7, "A contact phone number is required"
 const emailField = z.string().trim().email("A valid contact email is required").max(160);
 const CONDITIONS = ["Runs & drives", "Runs, needs work", "Not running", "Parts / salvage"];
 const TITLES = ["Clean title", "Rebuilt / salvage title", "No title — bill of sale", "Lien / other"];
+// Marketplace (non-car) side: categories are the browse filter and a
+// required field on the listing form; conditions replace the car ones.
+const MARKETPLACE_CATEGORIES = ["Auto Parts", "Tools & Equipment", "Electronics", "Home & Garden", "Sporting Goods", "Collectibles", "Other"];
+const ITEM_CONDITIONS = ["New", "Like New", "Good", "Fair", "For Parts"];
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -98,13 +102,16 @@ async function toListingOut(row, bidRows, watchedIds, sale, photoPaths = []) {
     : (row.imagePath ? [`/uploads/${row.imagePath}`] : (row.imageUrl ? [row.imageUrl] : []));
   return {
     id: row.id,
-    year: row.year,
-    make: row.make,
-    model: row.model,
+    side: row.side ?? "car",
+    category: row.category ?? null,
+    itemTitle: row.itemTitle ?? null,
+    year: row.year ?? null,
+    make: row.make ?? null,
+    model: row.model ?? null,
     trim: row.trim ?? null,
-    mileage: row.mileage,
+    mileage: row.mileage ?? null,
     condition: row.condition,
-    titleStatus: row.titleStatus,
+    titleStatus: row.titleStatus ?? null,
     location: row.location,
     zipCode: row.zipCode ?? null,
     description: row.description,
@@ -148,6 +155,7 @@ function toCheckoutOut(sale, listing) {
   return {
     found: true,
     car: carName(listing),
+    side: listing.side ?? "car",
     listingId: listing.id,
     amount,
     buyerFee: fee,
@@ -178,7 +186,7 @@ function toCheckoutOut(sale, listing) {
   };
 }
 const emptyCheckout = {
-  found: false, car: null, listingId: null, amount: null, buyerFee: null, processingFee: null, totalDue: null,
+  found: false, car: null, side: null, listingId: null, amount: null, buyerFee: null, processingFee: null, totalDue: null,
   buyerName: null, sellerName: null, invoiceSentAt: null, invoicePaidAt: null,
   buyerPickupConfirmedAt: null, sellerPickupConfirmedAt: null, payoutReleasedAt: null,
   deliveryRequestedAt: null, deliveryAddress: null, deliveryNotes: null,
@@ -232,6 +240,7 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
     search: z.string().default(""), filter: z.enum(["live", "ending", "ended", "watched", "all"]).default("live"),
     condition: z.string().default(""), sort: z.enum(["ending", "price_low", "price_high", "newest"]).default("ending"),
     listingType: z.enum(["all", "auction", "fixed", "trade"]).default("all"),
+    side: z.enum(["car", "marketplace"]).default("car"),
   }), req.body);
   await finalizeEndedAuctions();
   const rows = await db.select().from(schema.listings).orderBy(asc(schema.listings.endsAt));
@@ -247,16 +256,21 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
     photosByListing.get(p.listingId).push(p.imagePath);
   }
   const out = await Promise.all(rows.map((r) => toListingOut(r, allBids.filter((b) => b.listingId === r.id), watchedIds, saleByListing.get(r.id), photosByListing.get(r.id) ?? [])));
+  // The two sides never mix: every floor query is scoped to one side,
+  // and the stats count that side only.
+  const sideRows = out.filter((l) => l.side === args.side);
   const now = Date.now();
   const stats = {
-    live: out.filter((l) => !l.isEnded).length,
-    ended: out.filter((l) => l.isEnded).length,
-    totalBids: allBids.length,
-    watched: watchedIds.size,
+    live: sideRows.filter((l) => !l.isEnded).length,
+    ended: sideRows.filter((l) => l.isEnded).length,
+    totalBids: allBids.filter((b) => sideRows.some((l) => l.id === b.listingId)).length,
+    watched: sideRows.filter((l) => l.isWatched).length,
   };
-  let filtered = out;
+  let filtered = sideRows;
   const q = args.search.trim().toLowerCase();
-  if (q) filtered = filtered.filter((l) => `${l.year} ${l.make} ${l.model} ${l.trim ?? ""} ${l.location}`.toLowerCase().includes(q));
+  if (q) filtered = filtered.filter((l) => args.side === "marketplace"
+    ? `${l.itemTitle ?? ""} ${l.category ?? ""} ${l.location}`.toLowerCase().includes(q)
+    : `${l.year} ${l.make} ${l.model} ${l.trim ?? ""} ${l.location}`.toLowerCase().includes(q));
   if (args.condition) filtered = filtered.filter((l) => l.condition === args.condition);
   if (args.listingType !== "all") filtered = filtered.filter((l) => l.listingType === args.listingType);
   if (args.filter === "live") filtered = filtered.filter((l) => !l.isEnded);
@@ -289,10 +303,17 @@ api.post("/getAuction", asyncHandler(async (req, res) => {
 
 api.post("/createListing", asyncHandler(async (req, res) => {
   const args = parseBody(z.object({
-    year: z.number().int().min(1900).max(2030),
-    make: z.string().min(1).max(60), model: z.string().min(1).max(60), trim: z.string().max(60).default(""),
-    mileage: z.number().int().min(0).max(2000000),
-    condition: z.enum(CONDITIONS), titleStatus: z.enum(TITLES),
+    side: z.enum(["car", "marketplace"]).default("car"),
+    // Car fields (required when side is "car", ignored for marketplace).
+    year: z.number().int().min(1900).max(2030).optional(),
+    make: z.string().min(1).max(60).optional(), model: z.string().min(1).max(60).optional(), trim: z.string().max(60).default(""),
+    mileage: z.number().int().min(0).max(2000000).optional(),
+    titleStatus: z.string().max(60).optional(),
+    // Marketplace fields (required when side is "marketplace").
+    itemTitle: z.string().max(120).default(""),
+    category: z.string().max(60).default(""),
+    // Condition is validated against the right set per side below.
+    condition: z.string().min(1).max(60),
     location: z.string().min(1).max(120), description: z.string().min(1).max(4000),
     zipCode: z.string().regex(/^\d{5}$/, "Enter a 5-digit ZIP code"),
     photo: z.object({ dataBase64: z.string().min(1).max(15_000_000), mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]) }).nullable().default(null),
@@ -307,6 +328,20 @@ api.post("/createListing", asyncHandler(async (req, res) => {
     tradeFor: z.string().max(500).default(""),
     durationHours: z.number().int().min(1).max(24 * 14),
   }), req.body);
+  // Side-specific required fields: cars need year/make/model/mileage and
+  // a title status from the car list; marketplace items need a title, a
+  // category from the marketplace list, and a marketplace condition.
+  if (args.side === "car") {
+    if (args.year == null || !args.make?.trim() || !args.model?.trim() || args.mileage == null) {
+      throw new Error("Enter the year, make, model, and mileage for this vehicle.");
+    }
+    if (!CONDITIONS.includes(args.condition)) throw new Error("Pick a condition for this vehicle.");
+    if (!args.titleStatus || !TITLES.includes(args.titleStatus)) throw new Error("Pick a title status for this vehicle.");
+  } else {
+    if (!args.itemTitle.trim()) throw new Error("Give your item a title.");
+    if (!MARKETPLACE_CATEGORIES.includes(args.category)) throw new Error("Pick a category for this item.");
+    if (!ITEM_CONDITIONS.includes(args.condition)) throw new Error("Pick a condition for this item.");
+  }
   // Photos: the `photos` array (up to 8) wins; the legacy single `photo`
   // field is kept for older clients. The first photo is the cover photo
   // (also stored as listings.imagePath for backward compatibility).
@@ -337,7 +372,7 @@ api.post("/createListing", asyncHandler(async (req, res) => {
     if (!tradeFor) throw new Error("Say what you're looking for in trade.");
     startingPrice = 0; reservePrice = null; buyNowPrice = null;
   } else {
-    if (startingPrice < 1) throw new Error("Enter a price for this vehicle.");
+    if (startingPrice < 1) throw new Error("Enter a price for this listing.");
     if (args.listingType === "fixed") {
       reservePrice = null; buyNowPrice = startingPrice;
     } else if (buyNowPrice != null && buyNowPrice < startingPrice) {
@@ -347,13 +382,16 @@ api.post("/createListing", asyncHandler(async (req, res) => {
   const radius = checkLocalRadius(args.zipCode);
   if (!radius.ok) throw new Error(radius.reason);
   const inserted = await db.insert(schema.listings).values({
-    year: args.year, make: args.make.trim(), model: args.model.trim(), trim: args.trim.trim() || null,
-    mileage: args.mileage, condition: args.condition, titleStatus: args.titleStatus,
+    side: args.side,
+    category: args.side === "marketplace" ? args.category : null,
+    itemTitle: args.side === "marketplace" ? args.itemTitle.trim() : null,
+    year: args.side === "car" ? args.year : null, make: args.side === "car" ? args.make.trim() : null, model: args.side === "car" ? args.model.trim() : null, trim: args.side === "car" ? (args.trim.trim() || null) : null,
+    mileage: args.side === "car" ? args.mileage : null, condition: args.condition, titleStatus: args.side === "car" ? args.titleStatus : null,
     location: args.location.trim(), zipCode: args.zipCode, description: args.description.trim(),
     imageUrl: null, imagePath,
     sellerName: args.sellerName.trim(), sellerPhone: args.sellerPhone.trim(), sellerEmail: args.sellerEmail.trim(),
     privateSeller: args.privateSeller,
-    noMechanicalIssuesConfirmed: args.noMechanicalIssuesConfirmed,
+    noMechanicalIssuesConfirmed: args.side === "car" ? args.noMechanicalIssuesConfirmed : false,
     startingPrice, reservePrice, buyNowPrice, listingType: args.listingType, tradeFor: args.listingType === "trade" ? tradeFor : null, endsAt,
   }).returning({ id: schema.listings.id });
   if (!inserted[0]) throw new Error("Failed to create listing");
@@ -362,7 +400,7 @@ api.post("/createListing", asyncHandler(async (req, res) => {
   }
   // New-listing email alerts go out in the background; a failure or a
   // missing email setup never blocks the listing.
-  notifyNewListing({ ...args, id: inserted[0].id, trim: args.trim.trim() || null, location: args.location.trim(), zipCode: args.zipCode }).catch(() => {});
+  notifyNewListing({ ...args, id: inserted[0].id, trim: args.side === "car" ? (args.trim.trim() || null) : null, location: args.location.trim(), zipCode: args.zipCode }).catch(() => {});
   res.json({ id: inserted[0].id });
 }));
 
@@ -400,7 +438,7 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   if (listingType === "trade") {
     relistStarting = 0; relistReserve = null; relistBuyNow = null;
   } else {
-    if (relistStarting < 1) throw new Error("Enter a price for this vehicle.");
+    if (relistStarting < 1) throw new Error("Enter a price for this listing.");
     if (listingType === "fixed") { relistReserve = null; relistBuyNow = relistStarting; }
     else if (relistBuyNow != null && relistBuyNow < relistStarting) throw new Error("The Buy Now price can't be lower than the starting bid.");
   }
@@ -426,6 +464,7 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   const imagePath = savedPaths[0] ?? null;
   const endsAt = new Date(Date.now() + args.durationHours * 3600 * 1000);
   const inserted = await db.insert(schema.listings).values({
+    side: listing.side ?? "car", category: listing.category ?? null, itemTitle: listing.itemTitle ?? null,
     year: listing.year, make: listing.make, model: listing.model, trim: listing.trim,
     mileage: listing.mileage, condition: listing.condition, titleStatus: listing.titleStatus,
     location: listing.location, zipCode: listing.zipCode, description: listing.description,
@@ -440,7 +479,8 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
     await db.insert(schema.listingPhotos).values(savedPaths.map((p, position) => ({ listingId: inserted[0].id, imagePath: p, position })));
   }
   notifyNewListing({
-    id: inserted[0].id, year: listing.year, make: listing.make, model: listing.model, trim: listing.trim,
+    id: inserted[0].id, side: listing.side ?? "car", category: listing.category ?? null, itemTitle: listing.itemTitle ?? null,
+    year: listing.year, make: listing.make, model: listing.model, trim: listing.trim,
     startingPrice: relistStarting, buyNowPrice: relistBuyNow, listingType, tradeFor: listing.tradeFor ?? null,
     condition: listing.condition, location: listing.location, zipCode: listing.zipCode, mileage: listing.mileage,
   }).catch(() => {});

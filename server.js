@@ -87,6 +87,9 @@ app.get("/sitemap.xml", async (req, res) => {
       { loc: `${APP_URL}/for-sale`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/steals-and-deals`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/trades-only`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/marketplace`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/marketplace/for-sale`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/marketplace/trades-only`, changefreq: "daily", priority: "0.9" },
       ...live.map((l) => ({ loc: `${APP_URL}/listing/${l.id}`, changefreq: "hourly", priority: "0.8" })),
     ];
     const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join("\n")}\n</urlset>\n`;
@@ -121,7 +124,9 @@ app.get("/listing/:id", async (req, res, next) => {
         // NOTE: named metaDesc, not desc — `desc` is the drizzle sort
         // helper imported above, and a local `const desc` here would
         // shadow it (temporal dead zone) and break the topBid query.
-        const metaDesc = `${name} · ${Number(row.mileage).toLocaleString()} mi · ${row.condition} · ${row.location}. ${priceLabel} ${money(price)} — bid now on AuctionFloor.`;
+        const metaDesc = row.side === "marketplace"
+          ? `${name} · ${row.category ? `${row.category} · ` : ""}${row.condition} · ${row.location}. ${priceLabel} ${money(price)} — bid now on AuctionFloor.`
+          : `${name} · ${Number(row.mileage).toLocaleString()} mi · ${row.condition} · ${row.location}. ${priceLabel} ${money(price)} — bid now on AuctionFloor.`;
         const url = `${APP_URL}/listing/${row.id}`;
         const image = await listingCoverUrl(row);
         html = html

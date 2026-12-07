@@ -17,7 +17,7 @@ async function call(action: string, args: Record<string, unknown> = {}) {
 // Each method mirrors one original action. The client (App.tsx) calls
 // these exactly as it called the SDK actions.
 export const api = {
-  listAuctions: (args: { search?: string; filter?: string; condition?: string; sort?: string; listingType?: string }) =>
+  listAuctions: (args: { search?: string; filter?: string; condition?: string; sort?: string; listingType?: string; side?: string }) =>
     call("listAuctions", args) as Promise<{
       listings: any[];
       stats: { live: number; ended: number; totalBids: number; watched: number };

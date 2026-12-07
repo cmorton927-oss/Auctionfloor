@@ -9,6 +9,10 @@ type Message = ApiResponse<typeof api, "listMyMessages">["messages"][number];
 
 const CONDITIONS = ["Runs & drives", "Runs, needs work", "Not running", "Parts / salvage"] as const;
 const TITLES = ["Clean title", "Rebuilt / salvage title", "No title — bill of sale", "Lien / other"] as const;
+// Marketplace (non-car) side: categories are the browse filter and a
+// required field on the listing form; these conditions replace the car ones.
+const MARKETPLACE_CATEGORIES = ["Auto Parts", "Tools & Equipment", "Electronics", "Home & Garden", "Sporting Goods", "Collectibles", "Other"] as const;
+const ITEM_CONDITIONS = ["New", "Like New", "Good", "Fair", "For Parts"] as const;
 
 // Listing types: auction (bidding + clock), fixed (one set price, buyer
 // clicks Buy It Now), trade (no cash price — buyers propose trades).
@@ -31,32 +35,57 @@ function listingIdFromPath(pathname: string): number | null {
 }
 type SectionView = { kind: "floor" } | { kind: "forsale" } | { kind: "steals" } | { kind: "trades" };
 type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" };
+type Side = "car" | "marketplace";
 // Section pages have real URLs, like /listing/:id — shareable and
-// loadable directly. Everything else lives at "/".
+// loadable directly. Everything else lives at "/". Marketplace sections
+// live under /marketplace (Steals & Deals is cars-only, so
+// /marketplace/steals-and-deals falls through to the marketplace floor).
+function sideFromPath(pathname: string): Side {
+  return pathname.startsWith("/marketplace") ? "marketplace" : "car";
+}
 function viewFromPath(pathname: string): AppView {
   const id = listingIdFromPath(pathname);
   if (id) return { kind: "detail", id };
-  if (pathname === "/for-sale") return { kind: "forsale" };
-  if (pathname === "/steals-and-deals") return { kind: "steals" };
-  if (pathname === "/trades-only") return { kind: "trades" };
+  const mp = pathname.startsWith("/marketplace");
+  const rest = mp ? pathname.slice("/marketplace".length) : pathname;
+  if (rest === "/for-sale") return { kind: "forsale" };
+  if (rest === "/steals-and-deals" && !mp) return { kind: "steals" };
+  if (rest === "/trades-only") return { kind: "trades" };
   return { kind: "floor" };
 }
-function pathForView(view: AppView): string {
+function pathForView(view: AppView, side: Side): string {
+  const prefix = side === "marketplace" ? "/marketplace" : "";
   if (view.kind === "detail") return `/listing/${view.id}`;
-  if (view.kind === "forsale") return "/for-sale";
+  if (view.kind === "forsale") return `${prefix}/for-sale`;
   if (view.kind === "steals") return "/steals-and-deals";
-  if (view.kind === "trades") return "/trades-only";
+  if (view.kind === "trades") return `${prefix}/trades-only`;
+  if (view.kind === "floor") return prefix || "/";
   return "/";
 }
 function listingUrl(id: number) {
   return `${window.location.origin}/listing/${id}`;
 }
 
-// Marketplace fees: selling is FREE for the seller; the buyer pays 5% of
-// the winning bid under $5,000 and 2.5% at $5,000 or more, plus an
-// administrative fee of 2.9% of the subtotal (bid + buyer fee) plus $0.30.
-function buyerFeeFor(amount: number) { return Math.max(1, Math.round(amount < 5000 ? amount * 0.05 : amount * 0.025)); }
-function buyerFeeRate(amount: number) { return amount < 5000 ? "5%" : "2.5%"; }
+// The display name for a listing on either side: cars are "year make
+// model [trim]", marketplace items are their title.
+function listingName(l: { side?: string | null; itemTitle?: string | null; year?: number | null; make?: string | null; model?: string | null; trim?: string | null }) {
+  if (l.side === "marketplace") return l.itemTitle || "Marketplace item";
+  return `${l.year} ${l.make} ${l.model}${l.trim ? ` ${l.trim}` : ""}`;
+}
+
+// Marketplace fees: selling is FREE for the seller; the buyer pays a
+// flat 2.5% of the winning bid (no $1 minimum), plus an administrative
+// fee of 2.9% of the subtotal (bid + buyer fee) plus $0.30.
+// Car fees (unchanged): buyer pays 5% under $5,000 and 2.5% at $5,000
+// or more, with a $1 minimum, plus the same administrative fee.
+function buyerFeeFor(amount: number, side: Side = "car") {
+  if (side === "marketplace") return Math.round(amount * 0.025);
+  return Math.max(1, Math.round(amount < 5000 ? amount * 0.05 : amount * 0.025));
+}
+function buyerFeeRate(amount: number, side: Side = "car") {
+  if (side === "marketplace") return "2.5%";
+  return amount < 5000 ? "5%" : "2.5%";
+}
 function adminFeeCentsFor(subtotalDollars: number) { return Math.round(subtotalDollars * 100 * 0.029) + 30; }
 function moneyCents(cents: number) { return "$" + (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -76,15 +105,25 @@ function countdown(endsAt: string, now: number) {
 }
 
 function CarVisual({ listing, large }: { listing: Listing; large?: boolean }) {
+  const isMarketplace = listing.side === "marketplace";
   if (listing.imageUrl) {
-    return <img src={listing.imageUrl} alt={`${listing.year} ${listing.make} ${listing.model}`} className={`w-full object-cover ${large ? "h-64 sm:h-80" : "h-44"}`} loading="lazy" />;
+    return <img src={listing.imageUrl} alt={listingName(listing)} className={`w-full object-cover ${large ? "h-64 sm:h-80" : "h-44"}`} loading="lazy" />;
   }
   return (
     <div className={`w-full ${large ? "h-64 sm:h-80" : "h-44"} flex flex-col items-center justify-center bg-[#1c1d20] text-[#f4f1ea] relative overflow-hidden`} aria-hidden="true">
       <div className="absolute inset-x-0 bottom-0 h-1.5 bg-[var(--accent-strong)]" />
-      <span className="font-display font-700 text-6xl font-bold tracking-wide opacity-90">{listing.year}</span>
-      <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1">{listing.make} {listing.model}</span>
-      <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.location}</span>
+      {isMarketplace ? (
+        <>
+          <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1 px-4 text-center">{listing.itemTitle}</span>
+          <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.category} · {listing.location}</span>
+        </>
+      ) : (
+        <>
+          <span className="font-display font-700 text-6xl font-bold tracking-wide opacity-90">{listing.year}</span>
+          <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1">{listing.make} {listing.model}</span>
+          <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.location}</span>
+        </>
+      )}
     </div>
   );
 }
@@ -97,15 +136,24 @@ function CarGallery({ listing }: { listing: Listing }) {
     return (
       <div className="w-full h-64 sm:h-80 flex flex-col items-center justify-center bg-[#1c1d20] text-[#f4f1ea] relative overflow-hidden" aria-hidden="true">
         <div className="absolute inset-x-0 bottom-0 h-1.5 bg-[var(--accent-strong)]" />
-        <span className="font-display font-700 text-6xl font-bold tracking-wide opacity-90">{listing.year}</span>
-        <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1">{listing.make} {listing.model}</span>
-        <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.location}</span>
+        {listing.side === "marketplace" ? (
+          <>
+            <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1 px-4 text-center">{listing.itemTitle}</span>
+            <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.category} · {listing.location}</span>
+          </>
+        ) : (
+          <>
+            <span className="font-display font-700 text-6xl font-bold tracking-wide opacity-90">{listing.year}</span>
+            <span className="font-display text-2xl uppercase tracking-[0.2em] mt-1">{listing.make} {listing.model}</span>
+            <span className="text-xs uppercase tracking-widest text-[#a39d90] mt-2">{listing.location}</span>
+          </>
+        )}
       </div>
     );
   }
   return (
     <div>
-      <img src={current} alt={`${listing.year} ${listing.make} ${listing.model} — photo ${Math.min(selected, photos.length - 1) + 1} of ${photos.length}`} className="w-full object-cover h-64 sm:h-80" />
+      <img src={current} alt={`${listingName(listing)} — photo ${Math.min(selected, photos.length - 1) + 1} of ${photos.length}`} className="w-full object-cover h-64 sm:h-80" />
       {photos.length > 1 && (
         <div className="flex gap-2 p-3 overflow-x-auto" role="group" aria-label="More photos of this vehicle">
           {photos.map((src, i) => (
@@ -122,20 +170,21 @@ function CarGallery({ listing }: { listing: Listing }) {
 function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now: number; onOpen: () => void; onWatch: () => void }) {
   const cd = countdown(listing.endsAt, now);
   const listingType = listing.listingType ?? "auction";
+  const isMarketplace = listing.side === "marketplace";
   const price = listingType === "trade" ? null : (listing.currentBid ?? listing.startingPrice);
   return (
     <article className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden flex flex-col">
-      <button type="button" onClick={onOpen} aria-label={`View ${listing.year} ${listing.make} ${listing.model}`} className="text-left block w-full">
+      <button type="button" onClick={onOpen} aria-label={`View ${listingName(listing)}`} className="text-left block w-full">
         <CarVisual listing={listing} />
       </button>
       <div className="p-4 flex flex-col gap-2 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <h3 className="font-display text-2xl font-semibold uppercase leading-none">{listing.year} {listing.make} {listing.model}{listing.trim ? ` ${listing.trim}` : ""}</h3>
-          <button type="button" onClick={onWatch} aria-label={listing.isWatched ? `Remove ${listing.make} ${listing.model} from watchlist` : `Watch ${listing.make} ${listing.model}`} className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border ${listing.isWatched ? "bg-[var(--accent-strong)] text-black border-transparent" : "border-[var(--border)] text-[var(--dim)]"}`}>
+          <h3 className="font-display text-2xl font-semibold uppercase leading-none">{listingName(listing)}</h3>
+          <button type="button" onClick={onWatch} aria-label={listing.isWatched ? `Remove ${listingName(listing)} from watchlist` : `Watch ${listingName(listing)}`} className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border ${listing.isWatched ? "bg-[var(--accent-strong)] text-black border-transparent" : "border-[var(--border)] text-[var(--dim)]"}`}>
             {listing.isWatched ? "★ Watching" : "☆ Watch"}
           </button>
         </div>
-        <p className="text-sm text-[var(--dim)]">{listing.mileage.toLocaleString()} mi · {listing.condition} · {listing.location}</p>
+        <p className="text-sm text-[var(--dim)]">{isMarketplace ? `${listing.category} · ${listing.condition} · ${listing.location}` : `${listing.mileage.toLocaleString()} mi · ${listing.condition} · ${listing.location}`}</p>
         <div className="mt-auto pt-2 flex items-end justify-between border-t border-[var(--border)]">
           <div>
             {listingType === "trade" ? (
@@ -157,7 +206,7 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
             <p className="font-display text-xl font-semibold tabular leading-none">{cd.label}</p>
           </div>
         </div>
-        <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`${listingType === "trade" ? "Propose a trade for" : listingType === "fixed" ? "Buy" : "Bid on"} ${listing.year} ${listing.make} ${listing.model}`}>
+        <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`${listingType === "trade" ? "Propose a trade for" : listingType === "fixed" ? "Buy" : "Bid on"} ${listingName(listing)}`}>
           {listing.isEnded ? "View result" : listingType === "trade" ? "View & propose a trade" : listingType === "fixed" ? "View & buy it now" : "View & bid"}
         </button>
       </div>
@@ -165,7 +214,7 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
   );
 }
 
-function AlertSignup() {
+function AlertSignup({ side }: { side: Side }) {
   const [email, setEmail] = useState("");
   const [done, setDone] = useState(false);
   const [err, setErr] = useState("");
@@ -177,7 +226,7 @@ function AlertSignup() {
   if (done) return (
     <div className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
       <p className="font-display text-xl font-bold uppercase">You're on the list ✓</p>
-      <p className="text-sm text-[var(--dim)] mt-1">We'll email you the moment a new car is added to AuctionFloor. Unsubscribe anytime from the link in any alert.</p>
+      <p className="text-sm text-[var(--dim)] mt-1">We'll email you the moment a new {side === "marketplace" ? "item" : "car"} is added to AuctionFloor. Unsubscribe anytime from the link in any alert.</p>
     </div>
   );
   return (
@@ -186,12 +235,12 @@ function AlertSignup() {
       onSubmit={(e) => { e.preventDefault(); setErr(""); mut.mutate(email.trim()); }}
     >
       <p className="font-display text-xl font-bold uppercase">Never miss a new listing</p>
-      <p className="text-sm text-[var(--dim)] mt-1">Get an email the moment a car is added to AuctionFloor. No account, no spam — one email per new car.</p>
+      <p className="text-sm text-[var(--dim)] mt-1">Get an email the moment {side === "marketplace" ? "an item" : "a car"} is added to AuctionFloor. No account, no spam — one email per new listing.</p>
       <div className="flex flex-col sm:flex-row gap-2 mt-3">
         <label htmlFor="alert-email" className="sr-only">Email address for new-listing alerts</label>
         <input id="alert-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base" />
         <button type="submit" disabled={mut.isPending} className="px-6 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg font-bold uppercase disabled:opacity-60">
-          {mut.isPending ? "Signing up…" : "Email me new cars"}
+          {mut.isPending ? "Signing up…" : "Email me new listings"}
         </button>
       </div>
       {err && <p role="alert" className="text-sm text-[var(--danger)] mt-2">{err}</p>}
@@ -199,7 +248,7 @@ function AlertSignup() {
   );
 }
 
-function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn }: { id: number; now: number; onClose: () => void; onNotFound?: () => void; onOpenListing?: (id: number) => void; depositReturn?: { sessionId: string } | { cancelled: true } | null }) {
+function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn, onListingSide }: { id: number; now: number; onClose: () => void; onNotFound?: () => void; onOpenListing?: (id: number) => void; depositReturn?: { sessionId: string } | { cancelled: true } | null; onListingSide?: (side: Side) => void }) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["auction", id],
@@ -287,6 +336,14 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
   }
   // If the email is already filled in (saved from last time), check it once.
   useEffect(() => { if (bidderEmail) void checkVerified(bidderEmail); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tell the app which side this listing is on, so the header toggle
+  // and the sell button match the listing being viewed (matters for
+  // deep links straight to /listing/:id).
+  const loadedSide = detail.data ? (detail.data as Detail).listing.side ?? "car" : null;
+  useEffect(() => {
+    if (loadedSide) onListingSide?.(loadedSide as Side);
+  }, [loadedSide, onListingSide]);
 
   const bidMut = useMutation({
     mutationFn: () => api.placeBid({ listingId: id, bidderName: bidderName.trim(), bidderPhone: bidderPhone.trim(), bidderEmail: bidderEmail.trim(), bidderPrivate: bidPrivate, amount: Number(amount) }),
@@ -390,6 +447,8 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
 
   const { listing, bids } = detail.data as Detail;
   const listingType = listing.listingType ?? "auction";
+  const side = (listing.side ?? "car") as Side;
+  const itemWord = side === "marketplace" ? "item" : "car";
   const cd = countdown(listing.endsAt, now);
   const price = listing.currentBid ?? listing.startingPrice;
   const minBid = listing.currentBid != null ? listing.currentBid + 1 : listing.startingPrice;
@@ -397,14 +456,14 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
 
   return (
     <div className="pb-10">
-      <button type="button" onClick={onClose} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to all auctions">← All auctions</button>
+      <button type="button" onClick={onClose} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label={side === "marketplace" ? "Back to Marketplace" : "Back to all auctions"}>← {side === "marketplace" ? "Back to Marketplace" : "All auctions"}</button>
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden">
         <CarGallery listing={listing} />
         <div className="p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="font-display text-4xl font-bold uppercase leading-none">{listing.year} {listing.make} {listing.model}{listing.trim ? ` ${listing.trim}` : ""}</h2>
-              <p className="text-sm text-[var(--dim)] mt-2">{listing.location}{listing.zipCode ? ` ${listing.zipCode}` : ""} · Seller: {listing.sellerName}</p>
+              <h2 className="font-display text-4xl font-bold uppercase leading-none">{listingName(listing)}</h2>
+              <p className="text-sm text-[var(--dim)] mt-2">{side === "marketplace" ? `${listing.category} · ` : ""}{listing.location}{listing.zipCode ? ` ${listing.zipCode}` : ""} · Seller: {listing.sellerName}</p>
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={copyLink} aria-label="Copy a link to this listing" className="px-3 py-1.5 rounded-full text-sm font-semibold border border-[var(--border)]">
@@ -417,7 +476,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 text-sm">
-            {[[ "Mileage", `${listing.mileage.toLocaleString()} mi`], ["Condition", listing.condition], ["Title", listing.titleStatus], [listingType === "auction" ? "Ends" : "Listed until", new Date(listing.endsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]].map(([k, v]) => (
+            {(side === "marketplace"
+              ? [[ "Category", listing.category ?? "—"], ["Condition", listing.condition], ["Location", listing.location], [listingType === "auction" ? "Ends" : "Listed until", new Date(listing.endsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]]
+              : [[ "Mileage", `${listing.mileage.toLocaleString()} mi`], ["Condition", listing.condition], ["Title", listing.titleStatus], [listingType === "auction" ? "Ends" : "Listed until", new Date(listing.endsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]]).map(([k, v]) => (
               <div key={k} className="bg-[var(--surface2)] rounded-xl p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">{k}</p><p className="font-semibold mt-0.5">{v}</p></div>
             ))}
           </div>
@@ -456,9 +517,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                   <p role="status" className="text-sm mt-2 font-semibold">Stripe payment status: {listing.sale.invoicePaidAt ? `Paid — verified by Stripe ${new Date(listing.sale.invoicePaidAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : listing.sale.stripePaymentStatus === "open" ? "Awaiting card payment on Stripe" : listing.sale.stripePaymentStatus === "creating" ? "Creating the Stripe checkout link…" : listing.sale.stripePaymentStatus === "expired" ? "Stripe checkout link expired" : "Not paid yet"} <span className="font-normal text-[var(--dim)]">(Stripe account: Cash 4 Cars C&B — live mode; real card payments.)</span></p>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-3 text-sm">
                     <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Winning bid</p><p className="font-display text-2xl font-bold tabular">{money(listing.sale.amount)}</p></div>
-                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Buyer fee ({buyerFeeRate(listing.sale.amount)})</p><p className="font-display text-2xl font-bold tabular">{money(listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount))}</p></div>
-                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Administrative fee (2.9% + $0.30)</p><p className="font-display text-2xl font-bold tabular">{moneyCents(listing.sale.processingFee ?? adminFeeCentsFor(listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount))))}</p></div>
-                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Invoice total due</p><p className="font-display text-2xl font-bold tabular">{moneyCents((listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount))) * 100 + (listing.sale.processingFee ?? adminFeeCentsFor(listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount)))))}</p></div>
+                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Buyer fee ({buyerFeeRate(listing.sale.amount, side)})</p><p className="font-display text-2xl font-bold tabular">{money(listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount, side))}</p></div>
+                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Administrative fee (2.9% + $0.30)</p><p className="font-display text-2xl font-bold tabular">{moneyCents(listing.sale.processingFee ?? adminFeeCentsFor(listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount, side))))}</p></div>
+                    <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Invoice total due</p><p className="font-display text-2xl font-bold tabular">{moneyCents((listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount, side))) * 100 + (listing.sale.processingFee ?? adminFeeCentsFor(listing.sale.amount + (listing.sale.buyerFee ?? buyerFeeFor(listing.sale.amount, side)))))}</p></div>
                     <div className="bg-[var(--surface)] rounded-lg p-3"><p className="text-[11px] uppercase tracking-widest text-[var(--dim)]">Seller fee</p><p className="font-display text-2xl font-bold tabular">Free</p></div>
                   </div>
                 </>
@@ -479,9 +540,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                             setShowRelist(true);
                           }}
                           className="px-6 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase"
-                          aria-label="Relist this car"
+                          aria-label={`Relist this ${itemWord}`}
                         >
-                          Relist this car
+                          Relist this {itemWord}
                         </button>
                       ) : (
                         <form className="bg-[var(--surface)] rounded-xl p-4" onSubmit={(e: FormEvent) => { e.preventDefault(); setMsg(null); relistMut.mutate(); }}>
@@ -573,7 +634,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
               {listing.buyNowPrice != null && (
                 <div className="mt-5 bg-[var(--surface2)] rounded-xl p-4">
                   <p className="font-display text-2xl font-semibold uppercase">Buy it now — {money(listing.buyNowPrice)}</p>
-                  <p className="text-sm text-[var(--dim)] mt-1">One set price, no bidding. You'll be invoiced {moneyCents((listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)) * 100 + adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} total ({money(listing.buyNowPrice)} + {money(buyerFeeFor(listing.buyNowPrice))} buyer fee + {moneyCents(adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} administrative fee), payable by card through Stripe — same as winning an auction. Fill in your name, phone, and email above first.</p>
+                  <p className="text-sm text-[var(--dim)] mt-1">One set price, no bidding. You'll be invoiced {moneyCents((listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)) * 100 + adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)))} total ({money(listing.buyNowPrice)} + {money(buyerFeeFor(listing.buyNowPrice, side))} buyer fee + {moneyCents(adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)))} administrative fee), payable by card through Stripe — same as winning an auction. Fill in your name, phone, and email above first.</p>
                   <button
                     type="button"
                     disabled={buyNowMut.isPending}
@@ -630,7 +691,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
               ) : (
                 <p className="text-xs text-[var(--dim)] mt-2">First time bidding? A one-time $10 refundable deposit verifies your card before your first bid — it's a temporary hold, never charged, and drops off your card automatically within a few days. You only do it once.</p>
               )}
-              <p className="text-xs text-[var(--dim)] mt-2">If you win, an invoice for the winning bid plus the buyer fee plus an administrative fee (2.9% of the subtotal + $0.30) is sent to you by email to pay by card through Stripe (live mode — a real card payment), and you and the seller get each other's contact info. Buyer fee if you win: {buyerFeeRate(Number(amount) || price)} of the winning bid ({money(buyerFeeFor(Number(amount) || price))} at {money(Number(amount) || price)}), plus an administrative fee of {moneyCents(adminFeeCentsFor((Number(amount) || price) + buyerFeeFor(Number(amount) || price)))}. The seller is paid after Stripe verifies your invoice payment and both sides confirm the pickup.</p>
+              <p className="text-xs text-[var(--dim)] mt-2">If you win, an invoice for the winning bid plus the buyer fee plus an administrative fee (2.9% of the subtotal + $0.30) is sent to you by email to pay by card through Stripe (live mode — a real card payment), and you and the seller get each other's contact info. Buyer fee if you win: {buyerFeeRate(Number(amount) || price, side)} of the winning bid ({money(buyerFeeFor(Number(amount) || price, side))} at {money(Number(amount) || price)}), plus an administrative fee of {moneyCents(adminFeeCentsFor((Number(amount) || price) + buyerFeeFor(Number(amount) || price, side)))}. The seller is paid after Stripe verifies your invoice payment and both sides confirm the pickup.</p>
               <div className="flex flex-wrap gap-2 mt-3">
                 {[100, 250, 500, 1000].map((inc) => (
                   <button key={inc} type="button" onClick={() => setAmount(String((listing.currentBid ?? listing.startingPrice) + inc))} className="px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-semibold" aria-label={`Set bid to current plus ${inc} dollars`}>+{money(inc)}</button>
@@ -642,7 +703,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
             {listing.buyNowPrice != null && (listing.currentBid == null || listing.buyNowPrice > listing.currentBid) && (
               <div className="mt-5 bg-[var(--surface2)] rounded-xl p-4">
                 <p className="font-display text-2xl font-semibold uppercase">Buy Now — {money(listing.buyNowPrice)}</p>
-                <p className="text-sm text-[var(--dim)] mt-1">Skip the bidding and end the auction now at the seller's asking price. You'll be invoiced {moneyCents((listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)) * 100 + adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} total ({money(listing.buyNowPrice)} + {money(buyerFeeFor(listing.buyNowPrice))} buyer fee + {moneyCents(adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice)))} administrative fee), payable by card through Stripe — same as winning a bid. Fill in your name, phone, and email above first.</p>
+                <p className="text-sm text-[var(--dim)] mt-1">Skip the bidding and end the auction now at the seller's asking price. You'll be invoiced {moneyCents((listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)) * 100 + adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)))} total ({money(listing.buyNowPrice)} + {money(buyerFeeFor(listing.buyNowPrice, side))} buyer fee + {moneyCents(adminFeeCentsFor(listing.buyNowPrice + buyerFeeFor(listing.buyNowPrice, side)))} administrative fee), payable by card through Stripe — same as winning a bid. Fill in your name, phone, and email above first.</p>
                 <button
                   type="button"
                   disabled={buyNowMut.isPending}
@@ -712,9 +773,10 @@ const MAX_PHOTOS = 8;
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
-function SellForm({ onDone }: { onDone: (id: number) => void }) {
+function SellForm({ side, onDone }: { side: Side; onDone: (id: number) => void }) {
   const queryClient = useQueryClient();
-  const [f, setF] = useState({ year: new Date().getFullYear().toString(), make: "", model: "", trim: "", mileage: "", condition: CONDITIONS[0] as string, titleStatus: TITLES[0] as string, location: "", zipCode: "", description: "", sellerName: "", sellerPhone: "", sellerEmail: "", listingType: "auction" as string, tradeFor: "", startingPrice: "", reservePrice: "", buyNowPrice: "", duration: "72", privateSeller: false, noMechanicalIssues: false });
+  const isMarketplace = side === "marketplace";
+  const [f, setF] = useState({ year: new Date().getFullYear().toString(), make: "", model: "", trim: "", mileage: "", condition: (isMarketplace ? ITEM_CONDITIONS[0] : CONDITIONS[0]) as string, titleStatus: TITLES[0] as string, itemTitle: "", category: MARKETPLACE_CATEGORIES[0] as string, location: "", zipCode: "", description: "", sellerName: "", sellerPhone: "", sellerEmail: "", listingType: "auction" as string, tradeFor: "", startingPrice: "", reservePrice: "", buyNowPrice: "", duration: "72", privateSeller: false, noMechanicalIssues: false });
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [photoErr, setPhotoErr] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -766,28 +828,50 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
   }
 
   const mut = useMutation({
-    mutationFn: () => api.createListing({
-      year: Number(f.year), make: f.make, model: f.model, trim: f.trim, mileage: Number(f.mileage),
-      condition: f.condition as typeof CONDITIONS[number], titleStatus: f.titleStatus as typeof TITLES[number],
-      location: f.location, zipCode: f.zipCode, description: f.description,
-      photos: photos.map((p) => ({ dataBase64: p.dataBase64, mimeType: p.mimeType })),
-      sellerName: f.sellerName, sellerPhone: f.sellerPhone, sellerEmail: f.sellerEmail,
-      privateSeller: f.privateSeller,
-      noMechanicalIssuesConfirmed: f.noMechanicalIssues,
-      listingType: f.listingType, tradeFor: f.tradeFor,
-      startingPrice: f.listingType === "trade" ? 0 : Number(f.startingPrice), reservePrice: f.listingType === "auction" && f.reservePrice ? Number(f.reservePrice) : 0, buyNowPrice: f.listingType === "auction" && f.buyNowPrice ? Number(f.buyNowPrice) : 0, durationHours: Number(f.duration),
-    }),
+    mutationFn: () => {
+      // Shared fields for both sides; car fields or marketplace fields
+      // are added below. The server validates each side's own fields.
+      const base = {
+        location: f.location, zipCode: f.zipCode, description: f.description,
+        photos: photos.map((p) => ({ dataBase64: p.dataBase64, mimeType: p.mimeType })),
+        sellerName: f.sellerName, sellerPhone: f.sellerPhone, sellerEmail: f.sellerEmail,
+        privateSeller: f.privateSeller,
+        listingType: f.listingType, tradeFor: f.tradeFor,
+        startingPrice: f.listingType === "trade" ? 0 : Number(f.startingPrice), reservePrice: f.listingType === "auction" && f.reservePrice ? Number(f.reservePrice) : 0, buyNowPrice: f.listingType === "auction" && f.buyNowPrice ? Number(f.buyNowPrice) : 0, durationHours: Number(f.duration),
+      };
+      return api.createListing(isMarketplace
+        ? { ...base, side: "marketplace", itemTitle: f.itemTitle, category: f.category, condition: f.condition }
+        : {
+            ...base, side: "car",
+            year: Number(f.year), make: f.make, model: f.model, trim: f.trim, mileage: Number(f.mileage),
+            condition: f.condition, titleStatus: f.titleStatus,
+            noMechanicalIssuesConfirmed: f.noMechanicalIssues,
+          });
+    },
     onSuccess: (r) => { queryClient.invalidateQueries({ queryKey: ["auctions"] }); onDone(r.id); },
     onError: (e) => setErr(e instanceof Error ? e.message : "Couldn't create the listing — check the fields and try again."),
   });
 
+  // Intro copy differs by side (cars vs items) and by listing type.
+  // Marketplace buyer fee is a flat 2.5%; car buyer fee is 5% under
+  // $5,000 / 2.5% at $5,000+. Both sides add the 2.9% + $0.30 admin fee.
+  const itemWord = isMarketplace ? "item" : "car";
+  const sellIntro = f.listingType === "trade"
+    ? `Anyone can list. It goes live the moment you submit. There's no cash price — buyers offer you a trade, and their proposal comes straight to you by text and email. No payment goes through AuctionFloor on a trade. Your mobile phone and email are required so buyers can reach you. AuctionFloor is local to the Chattanooga (423) area — your ${itemWord} must be within 250 miles of ZIP 37406.`
+    : f.listingType === "fixed"
+      ? isMarketplace
+        ? "Anyone can list. It goes live the moment you submit at one set price — no bidding. A buyer clicks Buy It Now and gets invoiced the price plus their buyer fee (2.5%) and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe, and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. Your mobile phone and email are required — when your item sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. AuctionFloor is local to the Chattanooga (423) area — your item must be within 250 miles of ZIP 37406."
+        : "Anyone can list. It goes live the moment you submit at one set price — no bidding. A buyer clicks Buy It Now and gets invoiced the price plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe, and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406."
+      : isMarketplace
+        ? "Anyone can list. It goes live the moment you submit, and bidding stays open until the clock runs out. Your mobile phone and email are required — when your item sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. The buyer is invoiced the winning bid plus their buyer fee (2.5% of the winning bid) and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe (live account — real card payments), and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. AuctionFloor is local to the Chattanooga (423) area — your item must be within 250 miles of ZIP 37406."
+        : "Anyone can list. It goes live the moment you submit, and bidding stays open until the clock runs out. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. The buyer is invoiced the winning bid plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe (live account — real card payments), and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406.";
   const inputCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base";
   const labelCls = "text-xs font-semibold uppercase tracking-widest text-[var(--dim)]";
 
   return (
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); setErr(""); mut.mutate(); }} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-6 pb-6">
-      <h2 className="font-display text-3xl font-bold uppercase">{f.listingType === "trade" ? "List a car for trade" : f.listingType === "fixed" ? "List a car for sale" : "List a car for auction"}</h2>
-      <p className="text-sm text-[var(--dim)] mt-1">{f.listingType === "trade" ? "Anyone can list. It goes live the moment you submit. There's no cash price — buyers offer you a trade, and their proposal comes straight to you by text and email. No payment goes through AuctionFloor on a trade. Your mobile phone and email are required so buyers can reach you. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406." : f.listingType === "fixed" ? "Anyone can list. It goes live the moment you submit at one set price — no bidding. A buyer clicks Buy It Now and gets invoiced the price plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe, and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406." : "Anyone can list. It goes live the moment you submit, and bidding stays open until the clock runs out. Your mobile phone and email are required — when your car sells, you and the buyer instantly get a text and an email with each other's contact info. Selling is free — there is no seller fee. The buyer is invoiced the winning bid plus their buyer fee and an administrative fee (2.9% of the subtotal + $0.30), payable by card through Stripe (live account — real card payments), and you get paid once Stripe verifies the invoice payment and both sides confirm the pickup. AuctionFloor is local to the Chattanooga (423) area — your car must be within 250 miles of ZIP 37406."}</p>
+      <h2 className="font-display text-3xl font-bold uppercase">{isMarketplace ? (f.listingType === "trade" ? "List an item for trade" : f.listingType === "fixed" ? "List an item for sale" : "List an item for auction") : (f.listingType === "trade" ? "List a car for trade" : f.listingType === "fixed" ? "List a car for sale" : "List a car for auction")}</h2>
+      <p className="text-sm text-[var(--dim)] mt-1">{sellIntro}</p>
       <div className="grid sm:grid-cols-3 gap-3 mt-4" role="radiogroup" aria-label="How do you want to sell it?">
         {([
           ["auction", "Auction", "Bidding with a clock — highest bid wins"],
@@ -801,15 +885,24 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
         ))}
       </div>
       <div className="grid sm:grid-cols-3 gap-4 mt-5">
-        <div><label htmlFor="sf-year" className={labelCls}>Year</label><input id="sf-year" type="number" required min={1900} max={2030} value={f.year} onChange={set("year")} className={inputCls} /></div>
-        <div><label htmlFor="sf-make" className={labelCls}>Make</label><input id="sf-make" required value={f.make} onChange={set("make")} placeholder="Ford" className={inputCls} /></div>
-        <div><label htmlFor="sf-model" className={labelCls}>Model</label><input id="sf-model" required value={f.model} onChange={set("model")} placeholder="F-150" className={inputCls} /></div>
-        <div><label htmlFor="sf-trim" className={labelCls}>Trim (optional)</label><input id="sf-trim" value={f.trim} onChange={set("trim")} placeholder="XLT, Sport…" className={inputCls} /></div>
-        <div><label htmlFor="sf-mileage" className={labelCls}>Mileage</label><input id="sf-mileage" type="number" required min={0} value={f.mileage} onChange={set("mileage")} placeholder="145000" className={inputCls} /></div>
+        {isMarketplace ? (
+          <>
+            <div className="sm:col-span-2"><label htmlFor="sf-itemtitle" className={labelCls}>Title</label><input id="sf-itemtitle" required maxLength={120} value={f.itemTitle} onChange={set("itemTitle")} placeholder="e.g. Dewalt 20V drill kit with two batteries" className={inputCls} /></div>
+            <div><label htmlFor="sf-category" className={labelCls}>Category</label><select id="sf-category" required value={f.category} onChange={set("category")} className={inputCls}>{MARKETPLACE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
+          </>
+        ) : (
+          <>
+            <div><label htmlFor="sf-year" className={labelCls}>Year</label><input id="sf-year" type="number" required min={1900} max={2030} value={f.year} onChange={set("year")} className={inputCls} /></div>
+            <div><label htmlFor="sf-make" className={labelCls}>Make</label><input id="sf-make" required value={f.make} onChange={set("make")} placeholder="Ford" className={inputCls} /></div>
+            <div><label htmlFor="sf-model" className={labelCls}>Model</label><input id="sf-model" required value={f.model} onChange={set("model")} placeholder="F-150" className={inputCls} /></div>
+            <div><label htmlFor="sf-trim" className={labelCls}>Trim (optional)</label><input id="sf-trim" value={f.trim} onChange={set("trim")} placeholder="XLT, Sport…" className={inputCls} /></div>
+            <div><label htmlFor="sf-mileage" className={labelCls}>Mileage</label><input id="sf-mileage" type="number" required min={0} value={f.mileage} onChange={set("mileage")} placeholder="145000" className={inputCls} /></div>
+          </>
+        )}
         <div><label htmlFor="sf-location" className={labelCls}>Location (city, state)</label><input id="sf-location" required value={f.location} onChange={set("location")} placeholder="Chattanooga, TN" className={inputCls} /></div>
         <div><label htmlFor="sf-zip" className={labelCls}>ZIP code (required)</label><input id="sf-zip" required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} value={f.zipCode} onChange={set("zipCode")} placeholder="37406" className={inputCls} /><p className="text-xs text-[var(--dim)] mt-1">Must be within 250 miles of Chattanooga, TN 37406.</p></div>
-        <div><label htmlFor="sf-condition" className={labelCls}>Condition</label><select id="sf-condition" value={f.condition} onChange={set("condition")} className={inputCls}>{CONDITIONS.map((c) => <option key={c}>{c}</option>)}</select></div>
-        {f.condition === "Runs & drives" && (
+        <div><label htmlFor="sf-condition" className={labelCls}>Condition</label><select id="sf-condition" value={f.condition} onChange={set("condition")} className={inputCls}>{(isMarketplace ? ITEM_CONDITIONS : CONDITIONS).map((c) => <option key={c}>{c}</option>)}</select></div>
+        {!isMarketplace && f.condition === "Runs & drives" && (
           <div className="sm:col-span-3 flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
             <input id="sf-no-mech" type="checkbox" required checked={f.noMechanicalIssues} onChange={(e) => setF((s) => ({ ...s, noMechanicalIssues: e.target.checked }))} className="mt-1 h-4 w-4 shrink-0 accent-black" />
             <label htmlFor="sf-no-mech" className="text-sm">
@@ -818,7 +911,9 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
             </label>
           </div>
         )}
-        <div><label htmlFor="sf-title" className={labelCls}>Title status</label><select id="sf-title" value={f.titleStatus} onChange={set("titleStatus")} className={inputCls}>{TITLES.map((t) => <option key={t}>{t}</option>)}</select></div>
+        {!isMarketplace && (
+          <div><label htmlFor="sf-title" className={labelCls}>Title status</label><select id="sf-title" value={f.titleStatus} onChange={set("titleStatus")} className={inputCls}>{TITLES.map((t) => <option key={t}>{t}</option>)}</select></div>
+        )}
         <div><label htmlFor="sf-duration" className={labelCls}>Listing length</label><select id="sf-duration" value={f.duration} onChange={set("duration")} className={inputCls}><option value="24">1 day</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></div>
         {f.listingType === "trade" ? (
           <div className="sm:col-span-2"><label htmlFor="sf-tradefor" className={labelCls}>What are you looking for in trade?</label><input id="sf-tradefor" required maxLength={500} value={f.tradeFor} onChange={set("tradeFor")} placeholder="e.g. A running truck, a 4-wheeler, or a boat" className={inputCls} /></div>
@@ -845,7 +940,7 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
         <div><label htmlFor="sf-email" className={labelCls}>Your email (required)</label><input id="sf-email" type="email" required value={f.sellerEmail} onChange={set("sellerEmail")} placeholder="you@example.com" className={inputCls} /></div>
       </div>
       <div className="mt-4">
-        <span className={labelCls}>Photos of the vehicle — drag &amp; drop, or tap to pick</span>
+        <span className={labelCls}>{isMarketplace ? "Photos of the item — drag & drop, or tap to pick" : "Photos of the vehicle — drag & drop, or tap to pick"}</span>
         <div
           role="button" tabIndex={0} aria-label="Add photos: drop pictures here or tap to choose files"
           onClick={() => fileInputRef.current?.click()}
@@ -857,7 +952,7 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
           className={`mt-1 w-full rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer ${dragOver ? "border-[var(--accent-strong)] bg-[var(--surface2)]" : "border-[var(--border)] bg-[var(--bg)]"}`}
         >
           <p className="font-semibold">Drop pictures here, or tap to choose from your phone or computer</p>
-          <p className="text-sm text-[var(--dim)] mt-1">JPG, PNG, WebP, or GIF, up to 8 MB each. Up to {MAX_PHOTOS} photos — the first one is the main photo on the listing card. Optional, but cars with photos sell faster.</p>
+          <p className="text-sm text-[var(--dim)] mt-1">JPG, PNG, WebP, or GIF, up to 8 MB each. Up to {MAX_PHOTOS} photos — the first one is the main photo on the listing card. Optional, but {isMarketplace ? "items" : "cars"} with photos sell faster.</p>
         </div>
         <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={(e) => { void addFiles(e.target.files ?? []); e.target.value = ""; }} className="sr-only" aria-label="Choose photos" />
         {photoErr && <p role="alert" className="mt-1 text-sm font-semibold text-[var(--danger)]">{photoErr}</p>}
@@ -876,7 +971,7 @@ function SellForm({ onDone }: { onDone: (id: number) => void }) {
           </div>
         )}
       </div>
-      <div className="mt-4"><label htmlFor="sf-desc" className={labelCls}>Description — be honest about what it needs</label><textarea id="sf-desc" required rows={4} value={f.description} onChange={set("description")} placeholder="What runs, what doesn't, what's been replaced, any rust, leaks, or warning lights…" className={inputCls} /></div>
+      <div className="mt-4"><label htmlFor="sf-desc" className={labelCls}>{isMarketplace ? "Description — be honest about its condition" : "Description — be honest about what it needs"}</label><textarea id="sf-desc" required rows={4} value={f.description} onChange={set("description")} placeholder={isMarketplace ? "What it is, what condition it's in, what's included, any flaws or damage…" : "What runs, what doesn't, what's been replaced, any rust, leaks, or warning lights…"} className={inputCls} /></div>
       {err && <p role="alert" className="mt-3 text-sm font-semibold text-[var(--danger)]">{err}</p>}
       <button type="submit" disabled={mut.isPending} className="mt-5 w-full sm:w-auto px-8 py-3.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-2xl font-bold uppercase tracking-wide disabled:opacity-50" aria-label={f.listingType === "trade" ? "List it for trade" : f.listingType === "fixed" ? "List it for sale" : "Start the auction"}>
         {mut.isPending ? "Listing…" : f.listingType === "trade" ? "List it for trade" : f.listingType === "fixed" ? "List it for sale" : "Start the auction"}
@@ -951,7 +1046,7 @@ function OwnerSettingsForm() {
   return (
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); setSaved(false); mut.mutate(); }} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
       <h3 className="font-display text-2xl font-bold uppercase">Owner contact — where win &amp; fee messages go</h3>
-      <p className="text-sm text-[var(--dim)] mt-1">Site owner only: every time a car sells, a win message and the fee breakdown (selling is free for the seller · buyer pays 5% under $5,000 / 2.5% at $5,000+, plus a 2.9% + $0.30 administrative fee) are texted and emailed to this mobile number and email address — along with invoice-paid, pickup, payout, and delivery-request updates.</p>
+      <p className="text-sm text-[var(--dim)] mt-1">Site owner only: every time a car or item sells, a win message and the fee breakdown (selling is free for the seller · buyer fee — cars: 5% under $5,000 / 2.5% at $5,000+, Marketplace items: 2.5% — plus a 2.9% + $0.30 administrative fee) are texted and emailed to this mobile number and email address — along with invoice-paid, pickup, payout, and delivery-request updates.</p>
       {!contact.isPending && contact.data && !contact.data.isSet && <p role="status" className="mt-2 text-sm font-semibold text-[var(--danger)]">Not set yet — until you save your number and email, win and fee messages can't be texted or emailed to you (in-app copies still appear below).</p>}
       <div className="grid sm:grid-cols-3 gap-3 mt-3">
         <div><label htmlFor="oc-name" className={labelCls}>Your name</label><input id="oc-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Charles Morton" className={inputCls} /></div>
@@ -1083,6 +1178,7 @@ function CheckoutPanel({ code }: { code: string }) {
   if (checkout.isPending) return <p className="mt-4 text-[var(--dim)]">Loading this sale's checkout…</p>;
   if (checkout.error || !checkout.data || !checkout.data.found) return null;
   const c = checkout.data as Checkout;
+  const itemWord = c.side === "marketplace" ? "item" : "car";
   const fmt = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const inputCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base";
   const labelCls = "text-xs font-semibold uppercase tracking-widest text-[var(--dim)]";
@@ -1140,7 +1236,7 @@ function CheckoutPanel({ code }: { code: string }) {
             <p role="status" className="mt-2 text-base font-semibold text-green-600">✓ Seller paid {c.amount != null ? money(c.amount) : ""} — payout released {fmt(c.payoutReleasedAt)}. This sale is complete.</p>
           ) : (
             <>
-              <p className="text-sm mt-2">When the car changes hands, each side taps their own button:</p>
+              <p className="text-sm mt-2">When the {itemWord} changes hands, each side taps their own button:</p>
               <div className="flex flex-col gap-2 mt-3">
                 {c.buyerPickupConfirmedAt ? (
                   <p role="status" className="text-sm font-semibold text-green-600">✓ Buyer confirmed pickup — {fmt(c.buyerPickupConfirmedAt)}</p>
@@ -1209,7 +1305,7 @@ function CheckoutPanel({ code }: { code: string }) {
           <form onSubmit={(e: FormEvent) => { e.preventDefault(); setActionErr(""); deliveryMut.mutate(); }} className="mt-2">
             <p className="text-sm">Skip the pickup run — the site owner will personally arrange delivery from the seller to the buyer. Delivery is priced per trip: no flat rate and no per-mile rate. The owner quotes the cost for the trip from the pickup and delivery addresses and the notes you enter, and that quoted price is shown to both buyer and seller here before either side agrees to delivery.</p>
             <div className="grid sm:grid-cols-2 gap-3 mt-3">
-              <div><label htmlFor="dlv-address" className={labelCls}>Delivery address (where the car goes)</label><input id="dlv-address" required minLength={5} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city, state" className={inputCls} /></div>
+              <div><label htmlFor="dlv-address" className={labelCls}>Delivery address (where the {itemWord} goes)</label><input id="dlv-address" required minLength={5} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city, state" className={inputCls} /></div>
               <div><label htmlFor="dlv-notes" className={labelCls}>Notes (optional)</label><input id="dlv-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Timing, gate, does it roll…" className={inputCls} /></div>
             </div>
             <button type="submit" disabled={busy} className="mt-3 px-6 py-2.5 rounded-xl border-2 border-[var(--text)] font-display text-lg font-bold uppercase disabled:opacity-50" aria-label="Request delivery arranged by the site owner">
@@ -1339,7 +1435,7 @@ function MessagesView({ onOpenListing }: { onOpenListing: (id: number) => void }
             : !owner.data || owner.data.messages.length === 0 ? (
               <div className="py-12 text-center bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-2xl px-6">
                 <p className="font-display text-3xl font-bold uppercase">No sales yet</p>
-                <p className="text-[var(--dim)] mt-2">The first time a car sells, the win message and the fee notice (selling is free · buyer fee 5% under $5,000 / 2.5% at $5,000+, plus a 2.9% + $0.30 administrative fee) are texted and emailed to the owner contact above, and copies land here — along with invoice, pickup, payout, and delivery updates.</p>
+                <p className="text-[var(--dim)] mt-2">The first time a car or item sells, the win message and the fee notice (selling is free · buyer fee — cars 5% under $5,000 / 2.5% at $5,000+, Marketplace items 2.5% — plus a 2.9% + $0.30 administrative fee) are texted and emailed to the owner contact above, and copies land here — along with invoice, pickup, payout, and delivery updates.</p>
               </div>
             ) : (
               <div className="flex flex-col gap-3">
@@ -1488,6 +1584,12 @@ export function App() {
   const [condition, setCondition] = useState("");
   const [sort, setSort] = useState<"ending" | "price_low" | "price_high" | "newest">("ending");
   const [view, setView] = useState<AppView>(() => viewFromPath(window.location.pathname));
+  // Which side of the site is showing: cars, or the Marketplace
+  // (miscellaneous non-car items). The toggle in the header switches
+  // it, and the URL carries it for section pages (/marketplace/...).
+  // A deep link to /listing/:id starts on the car side until the
+  // listing loads and reports its own side (DetailView onListingSide).
+  const [side, setSide] = useState<Side>(() => sideFromPath(window.location.pathname));
   // Shown on the floor when a listing link didn't resolve.
   const [notFoundNotice, setNotFoundNotice] = useState(false);
   const [depositReturn, setDepositReturn] = useState<{ sessionId: string; listingId: number } | { cancelled: true; listingId: number } | null>(null);
@@ -1499,9 +1601,9 @@ export function App() {
   // /listing/:id, a section pushes its page URL, everything else is "/".
   // Browser back/forward (popstate) re-reads the URL and shows the
   // matching view.
-  function goTo(next: AppView) {
+  function goTo(next: AppView, sideOverride?: Side) {
     setView(next);
-    const url = pathForView(next);
+    const url = pathForView(next, sideOverride ?? side);
     if (window.location.pathname !== url) window.history.pushState({}, "", url);
     window.scrollTo({ top: 0 });
   }
@@ -1512,6 +1614,17 @@ export function App() {
   function goHome() {
     goTo({ kind: "floor" });
   }
+  // The Cars | Marketplace toggle: switch sides and land on the other
+  // side's matching section (Steals & Deals is cars-only, so it falls
+  // back to the Marketplace floor).
+  function toggleSide() {
+    const nextSide: Side = side === "car" ? "marketplace" : "car";
+    setSide(nextSide);
+    setCondition("");
+    setSearch("");
+    const target: AppView = view.kind === "forsale" || view.kind === "trades" || view.kind === "sell" ? view : { kind: "floor" };
+    goTo(target, nextSide);
+  }
   function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades") {
     goTo({ kind });
   }
@@ -1519,6 +1632,7 @@ export function App() {
     const onPop = () => {
       setNotFoundNotice(false);
       setView(viewFromPath(window.location.pathname));
+      setSide(sideFromPath(window.location.pathname));
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -1543,8 +1657,8 @@ export function App() {
 
   const sectionListingType = section === "forsale" ? "fixed" : section === "trades" ? "trade" : section === "steals" ? "all" : "auction";
   const auctions = useQuery({
-    queryKey: ["auctions", { search, filter, condition, sort, section }],
-    queryFn: () => api.listAuctions({ search, filter, condition, sort, listingType: sectionListingType }),
+    queryKey: ["auctions", { search, filter, condition, sort, section, side }],
+    queryFn: () => api.listAuctions({ search, filter, condition, sort, listingType: sectionListingType, side }),
     refetchInterval: 15000,
   });
   const queryClient = useQueryClient();
@@ -1571,11 +1685,19 @@ export function App() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-20 bg-[#111214] text-[#f4f1ea] pt-safe shadow-md">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <button type="button" onClick={goHome} className="text-left min-w-0" aria-label="Go to the auction floor">
             <span className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide leading-none">Auction<span className="text-[var(--accent-strong)]">Floor</span></span>
-            <span className="block text-[10px] sm:text-[11px] uppercase tracking-[0.2em] text-[#a39d90]">Cars · Open to everyone</span>
+            <span className="block text-[10px] sm:text-[11px] uppercase tracking-[0.2em] text-[#a39d90]">{side === "marketplace" ? "Tools, parts & more · Open to everyone" : "Cars · Open to everyone"}</span>
           </button>
+          <div className="flex rounded-xl border border-[#f4f1ea]/40 overflow-hidden shrink-0 order-3 sm:order-none w-full sm:w-auto" role="tablist" aria-label="Switch between cars and Marketplace">
+            <button type="button" role="tab" aria-selected={side === "car"} onClick={() => { if (side !== "car") toggleSide(); }} className={`flex-1 sm:flex-none px-3 sm:px-4 py-2.5 font-display text-lg sm:text-xl font-bold uppercase ${side === "car" ? "bg-[var(--accent-strong)] text-black" : "text-[#f4f1ea]"}`}>
+              Cars
+            </button>
+            <button type="button" role="tab" aria-selected={side === "marketplace"} onClick={() => { if (side !== "marketplace") toggleSide(); }} className={`flex-1 sm:flex-none px-3 sm:px-4 py-2.5 font-display text-lg sm:text-xl font-bold uppercase ${side === "marketplace" ? "bg-[var(--accent-strong)] text-black" : "text-[#f4f1ea]"}`}>
+              Marketplace
+            </button>
+          </div>
           <div className="shrink-0 flex items-center gap-2">
             <button type="button" onClick={() => goToView("mybids")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="See my bids">
               My bids
@@ -1583,8 +1705,8 @@ export function App() {
             <button type="button" onClick={() => goToView("messages")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Open messages">
               Messages
             </button>
-            <button type="button" onClick={() => goToView("sell")} className="px-3 sm:px-4 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Sell a car — list it for auction, sale, or trade">
-              + Sell a car
+            <button type="button" onClick={() => goToView("sell")} className="px-3 sm:px-4 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label={side === "marketplace" ? "List an item — sell or auction it, or trade it" : "Sell a car — list it for auction, sale, or trade"}>
+              {side === "marketplace" ? "+ List an item" : "+ Sell a car"}
             </button>
           </div>
         </div>
@@ -1592,7 +1714,7 @@ export function App() {
 
       <main className="max-w-6xl mx-auto px-4 py-4">
         {view.kind === "detail" ? (
-          <DetailView key={view.id} id={view.id} now={now} onClose={goHome} onOpenListing={openListing} onNotFound={() => { setNotFoundNotice(true); setView({ kind: "floor" }); window.history.replaceState({}, "", "/"); }} depositReturn={depositReturn && depositReturn.listingId === view.id ? depositReturn : null} />
+          <DetailView key={view.id} id={view.id} now={now} onClose={goHome} onOpenListing={openListing} onNotFound={() => { setNotFoundNotice(true); goTo({ kind: "floor" }); }} depositReturn={depositReturn && depositReturn.listingId === view.id ? depositReturn : null} onListingSide={(s) => setSide(s)} />
         ) : view.kind === "mybids" ? (
           <div>
             <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
@@ -1606,17 +1728,14 @@ export function App() {
         ) : view.kind === "sell" ? (
           <div>
             <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
-            <SellForm onDone={openListing} />
+            <SellForm key={side} side={side} onDone={openListing} />
           </div>
         ) : (
           <>
             <nav className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 mb-4" aria-label="Marketplace sections">
-              {([
-                ["floor", "Auctions"],
-                ["forsale", "For Sale"],
-                ["steals", "Steals & Deals"],
-                ["trades", "Trades Only"],
-              ] as const).map(([key, label]) => (
+              {((side === "marketplace"
+                ? [["floor", "Auctions"], ["forsale", "For Sale"], ["trades", "Trades Only"]]
+                : [["floor", "Auctions"], ["forsale", "For Sale"], ["steals", "Steals & Deals"], ["trades", "Trades Only"]]) as Array<readonly [SectionView["kind"], string]>).map(([key, label]) => (
                 <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => (key === "floor" ? goHome() : goToView(key))} className={`shrink-0 px-4 py-2 rounded-full font-display text-lg font-semibold uppercase tracking-wide ${section === key ? "bg-[var(--text)] text-[var(--bg)]" : "bg-[var(--surface)] border border-[var(--border)]"}`}>
                   {label}
                 </button>
@@ -1630,7 +1749,7 @@ export function App() {
             )}
             {notFoundNotice && (
               <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                <p className="text-sm"><strong>That listing isn't here anymore</strong> — it may have ended or been removed. Here are the cars on the floor now.</p>
+                <p className="text-sm"><strong>That listing isn't here anymore</strong> — it may have ended or been removed. Here are the {side === "marketplace" ? "items" : "cars"} on the floor now.</p>
                 <button type="button" onClick={() => setNotFoundNotice(false)} aria-label="Dismiss this message" className="text-lg leading-none shrink-0">×</button>
               </div>
             )}
@@ -1653,14 +1772,14 @@ export function App() {
 
             <div className="grid sm:grid-cols-[1fr_180px_180px] gap-3 mt-3">
               <div>
-                <label htmlFor="search" className="sr-only">Search cars</label>
-                <input id="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search make, model, or town — e.g. Ford, Silverado, Chattanooga" className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base" />
+                <label htmlFor="search" className="sr-only">Search {side === "marketplace" ? "items" : "cars"}</label>
+                <input id="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={side === "marketplace" ? "Search items — e.g. drill, toolbox, Chattanooga" : "Search make, model, or town — e.g. Ford, Silverado, Chattanooga"} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base" />
               </div>
               <div>
                 <label htmlFor="cond-filter" className="sr-only">Filter by condition</label>
                 <select id="cond-filter" value={condition} onChange={(e) => setCondition(e.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base">
                   <option value="">Any condition</option>
-                  {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  {(side === "marketplace" ? ITEM_CONDITIONS : CONDITIONS).map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
               <div>
@@ -1674,33 +1793,33 @@ export function App() {
               </div>
             </div>
 
-            <AlertSignup />
+            <AlertSignup side={side} />
 
             {auctions.isPending ? <p className="py-16 text-center text-[var(--dim)]">Loading the floor…</p>
               : auctions.error ? <p className="py-16 text-center text-[var(--danger)]">Couldn't load auctions. <button type="button" className="underline" onClick={() => auctions.refetch()} aria-label="Retry loading auctions">Retry</button></p>
               : listings.length === 0 ? (
                 <div className="py-14 text-center bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-2xl mt-6 px-6">
-                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : section === "steals" ? "No steals right now" : section === "forsale" ? "Nothing for sale yet" : section === "trades" ? "No trades listed yet" : "The floor is empty"}</p>
-                  <p className="text-[var(--dim)] mt-2 max-w-md mx-auto">{filter === "watched" ? "Tap ☆ Watch on any car and it'll wait for you here." : section === "floor" ? "No cars match right now. Be the first to put one on the block — listing is free and takes about two minutes." : "No cars match right now. List one yourself — it's free and takes about two minutes."}</p>
-                  {filter !== "watched" && <button type="button" onClick={() => goToView("sell")} className="mt-5 px-6 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase" aria-label="List the first car">List a car</button>}
+                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : section === "steals" ? "No steals right now" : section === "forsale" ? "Nothing for sale yet" : section === "trades" ? "No trades listed yet" : side === "marketplace" ? "The marketplace is empty" : "The floor is empty"}</p>
+                  <p className="text-[var(--dim)] mt-2 max-w-md mx-auto">{filter === "watched" ? `Tap ☆ Watch on any ${side === "marketplace" ? "item" : "car"} and it'll wait for you here.` : section === "floor" ? `No ${side === "marketplace" ? "items" : "cars"} match right now. Be the first to put one on the block — listing is free and takes about two minutes.` : `No ${side === "marketplace" ? "items" : "cars"} match right now. List one yourself — it's free and takes about two minutes.`}</p>
+                  {filter !== "watched" && <button type="button" onClick={() => goToView("sell")} className="mt-5 px-6 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase" aria-label={side === "marketplace" ? "List the first item" : "List the first car"}>{side === "marketplace" ? "List an item" : "List a car"}</button>}
                 </div>
               ) : (
                 <>
                   {featured && (
                     <section aria-label="Ending soonest" className="mt-5 bg-[#111214] text-[#f4f1ea] rounded-2xl overflow-hidden">
                       <div className="grid md:grid-cols-2">
-                        <button type="button" onClick={() => openListing(featured.id)} className="block text-left" aria-label={`View featured ${featured.year} ${featured.make} ${featured.model}`}>
+                        <button type="button" onClick={() => openListing(featured.id)} className="block text-left" aria-label={`View featured ${listingName(featured)}`}>
                           <CarVisual listing={featured} large />
                         </button>
                         <div className="p-5 sm:p-7 flex flex-col">
                           <p className="text-[11px] uppercase tracking-[0.25em] text-[var(--accent-strong)] font-semibold">Ending soonest</p>
-                          <h2 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none mt-2">{featured.year} {featured.make} {featured.model}{featured.trim ? ` ${featured.trim}` : ""}</h2>
-                          <p className="text-sm text-[#a39d90] mt-2">{featured.mileage.toLocaleString()} mi · {featured.condition} · {featured.location}</p>
+                          <h2 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none mt-2">{listingName(featured)}</h2>
+                          <p className="text-sm text-[#a39d90] mt-2">{featured.side === "marketplace" ? `${featured.category} · ${featured.condition} · ${featured.location}` : `${featured.mileage.toLocaleString()} mi · ${featured.condition} · ${featured.location}`}</p>
                           <div className="flex gap-8 mt-5">
                             <div><p className="text-[11px] uppercase tracking-widest text-[#a39d90]">{featured.currentBid != null ? "Current bid" : "Starting bid"}</p><p className="font-display text-5xl font-bold tabular leading-none">{money(featured.currentBid ?? featured.startingPrice)}</p></div>
                             <div><p className="text-[11px] uppercase tracking-widest text-[#a39d90]">Time left</p><p className={`font-display text-5xl font-bold tabular leading-none ${countdown(featured.endsAt, now).urgent ? "text-red-400" : ""}`}>{countdown(featured.endsAt, now).label}</p></div>
                           </div>
-                          <button type="button" onClick={() => openListing(featured.id)} className="mt-auto pt-6" aria-label={`Bid on the featured ${featured.make} ${featured.model}`}>
+                          <button type="button" onClick={() => openListing(featured.id)} className="mt-auto pt-6" aria-label={`Bid on the featured ${listingName(featured)}`}>
                             <span className="block w-full text-center py-3.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-2xl font-bold uppercase">Bid now — {featured.bidCount} bid{featured.bidCount === 1 ? "" : "s"} in</span>
                           </button>
                         </div>
@@ -1716,9 +1835,9 @@ export function App() {
               )}
 
             <footer className="mt-10 text-sm text-[var(--dim)] leading-relaxed border-t border-[var(--border)] pt-4 pb-6">
-              <p><strong className="text-[var(--text)]">How it works:</strong> anyone lists a car with a starting bid and a clock. Highest bid when the clock runs out wins (reserve must be met if the seller set one). If the seller set a Buy Now price, any buyer can end the auction early by paying it — same invoice, buyer fee, and administrative fee as winning a bid. Bids in the final 2 minutes extend the auction by 2 minutes so nobody gets sniped. First-time bidders verify their card with a one-time $10 refundable deposit — a temporary hold, never charged, that drops off automatically. Contact info — mobile phone and email — is required to list and to bid: the moment an auction is won, the buyer is invoiced by email, buyer and seller get each other's contact info, and the site owner gets the win and fee message too. The buyer pays the invoice by card on Stripe's secure checkout page, and the invoice counts as paid only once Stripe verifies it; when the car is picked up, both buyer and seller confirm the pickup in the checkout under Messages — and that's when the seller gets paid. Prefer delivery? Either side can ask the site owner to arrange delivery from seller to buyer from the same checkout. Delivery is priced per trip — no flat rate and no per-mile rate: the owner personally quotes the cost for the trip from the pickup and delivery addresses and notes entered, and that quoted price is shown to both buyer and seller in the checkout before either side agrees to it.</p>
-              <p className="mt-2"><strong className="text-[var(--text)]">Fees when a car sells:</strong> selling is free — the seller pays no fee. The buyer pays 5% of the winning bid on anything under $5,000, and 2.5% on $5,000 or more, on top of the winning bid, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees.</p>
-              <p className="mt-2"><strong className="text-[var(--text)]">More ways to buy:</strong> For Sale cars have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Steals &amp; Deals is every live car at {money(STEALS_MAX_PRICE)} or less. Trades Only cars have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade.</p>
+              <p><strong className="text-[var(--text)]">How it works:</strong> anyone lists a {side === "marketplace" ? "item" : "car"} with a starting bid and a clock. Highest bid when the clock runs out wins (reserve must be met if the seller set one). If the seller set a Buy Now price, any buyer can end the auction early by paying it — same invoice, buyer fee, and administrative fee as winning a bid. Bids in the final 2 minutes extend the auction by 2 minutes so nobody gets sniped. First-time bidders verify their card with a one-time $10 refundable deposit — a temporary hold, never charged, that drops off automatically. Contact info — mobile phone and email — is required to list and to bid: the moment an auction is won, the buyer is invoiced by email, buyer and seller get each other's contact info, and the site owner gets the win and fee message too. The buyer pays the invoice by card on Stripe's secure checkout page, and the invoice counts as paid only once Stripe verifies it; when the {side === "marketplace" ? "item" : "car"} is picked up, both buyer and seller confirm the pickup in the checkout under Messages — and that's when the seller gets paid. Prefer delivery? Either side can ask the site owner to arrange delivery from seller to buyer from the same checkout. Delivery is priced per trip — no flat rate and no per-mile rate: the owner personally quotes the cost for the trip from the pickup and delivery addresses and notes entered, and that quoted price is shown to both buyer and seller in the checkout before either side agrees to it.</p>
+              <p className="mt-2"><strong className="text-[var(--text)]">{side === "marketplace" ? "Fees when an item sells:" : "Fees when a car sells:"}</strong> selling is free — the seller pays no fee. {side === "marketplace" ? "The buyer pays 2.5% of the winning bid on top of it, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees." : "The buyer pays 5% of the winning bid on anything under $5,000, and 2.5% on $5,000 or more, on top of the winning bid, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees."}</p>
+              <p className="mt-2"><strong className="text-[var(--text)]">More ways to buy:</strong> {side === "marketplace" ? "For Sale items have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Trades Only items have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade." : <>For Sale cars have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Steals &amp; Deals is every live car at {money(STEALS_MAX_PRICE)} or less. Trades Only cars have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade.</>}</p>
             </footer>
           </>
         )}

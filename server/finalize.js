@@ -49,9 +49,10 @@ export async function applyVerifiedStripePayment(listing, sale) {
   sale.stripePaymentStatus = "paid";
   const car = carName(listing);
   const totalCents = saleTotalDueCents(sale);
+  const itemWord = listing.side === "marketplace" ? "item" : "car";
   const entries = await buyerSellerOwnerEntries(listing, sale, {
-    buyer: `Payment verified by Stripe — your invoice of ${moneyCents(totalCents)} for the ${car} is PAID (card payment through the ${STRIPE_ACCOUNT_NAME} Stripe account, live mode). Next step: arrange pickup with the seller, and when the car is picked up, confirm the pickup in the AuctionFloor checkout under Messages — that's when the seller gets paid.`,
-    seller: `Good news — Stripe has verified the buyer's card payment of ${moneyCents(totalCents)} for your ${car}. Arrange the pickup with the buyer, and when the car is picked up, confirm the pickup in the AuctionFloor checkout under Messages. Once both you and the buyer confirm, your payout of ${money(sale.amount ?? 0)} is released.`,
+    buyer: `Payment verified by Stripe — your invoice of ${moneyCents(totalCents)} for the ${car} is PAID (card payment through the ${STRIPE_ACCOUNT_NAME} Stripe account, live mode). Next step: arrange pickup with the seller, and when the ${itemWord} is picked up, confirm the pickup in the AuctionFloor checkout under Messages — that's when the seller gets paid.`,
+    seller: `Good news — Stripe has verified the buyer's card payment of ${moneyCents(totalCents)} for your ${car}. Arrange the pickup with the buyer, and when the ${itemWord} is picked up, confirm the pickup in the AuctionFloor checkout under Messages. Once both you and the buyer confirm, your payout of ${money(sale.amount ?? 0)} is released.`,
     owner: `Stripe payment verified — buyer ${sale.winnerName ?? ""} paid ${moneyCents(totalCents)} by card for the ${car} (seller: ${listing.sellerName}; Stripe session ${sale.stripeCheckoutSessionId ?? ""}). Seller payout of ${money(sale.amount ?? 0)} releases once both sides confirm pickup.`,
   });
   await notifySaleParties(listing, sale, `Invoice paid via Stripe: ${car} — AuctionFloor`, entries);
@@ -118,7 +119,10 @@ export async function finalizeEndedAuctions() {
       continue;
     }
 
-    const buyerFee = buyerFeeFor(top.amount);
+    // Marketplace fee: flat 2.5% buyer fee, no $1 minimum. Car fee:
+    // 5% under $5,000, 2.5% at $5,000+, $1 minimum. Same 2.9% + $0.30
+    // admin fee on both sides.
+    const buyerFee = buyerFeeFor(top.amount, row.side);
     const processingFee = adminFeeCentsFor(top.amount + buyerFee);
     let accessToken = "";
     for (let i = 0; i < 5 && !accessToken; i++) {
@@ -136,19 +140,21 @@ export async function finalizeEndedAuctions() {
     const sale = inserted[0];
     if (!sale) continue;
     const car = carName(row);
+    const itemWord = row.side === "marketplace" ? "item" : "car";
+    const wonWord = row.listingType === "fixed" ? "bought" : "won";
     const totalDueCents = (top.amount + buyerFee) * 100 + processingFee;
     const buyerContact = [top.bidderPhone, top.bidderEmail].filter(Boolean).join(" · ") || "not provided";
     const sellerContact = [row.sellerPhone, row.sellerEmail].filter(Boolean).join(" · ") || "not provided";
     const codeLine = ` Your Messages access code for this sale is ${accessToken} — enter it under Messages on AuctionFloor any time to pull this sale up again.`;
     const deliveryLine = ` Rather pick it up than haul it yourself? AuctionFloor can arrange delivery from the seller to the buyer through the site owner — open the checkout under Messages with your access code and tap "Arrange delivery". Delivery is priced per trip: there is no flat rate and no per-mile rate. The owner personally quotes the cost for the trip from the pickup and delivery addresses and notes you enter, and that quoted price is shown to both you and the other party in the checkout before either of you agrees to delivery.`;
     const buyerBody =
-      `INVOICE — you won the ${car} for ${money(top.amount)}. ` +
-      `Buyer fee: ${money(buyerFee)} (${buyerFeeRate(top.amount)} of the winning bid). ` +
+      `INVOICE — you ${wonWord} the ${car} for ${money(top.amount)}. ` +
+      `Buyer fee: ${money(buyerFee)} (${buyerFeeRate(top.amount, row.side)} of the winning bid). ` +
       `Administrative fee: ${moneyCents(processingFee)} (2.9% of the ${money(top.amount + buyerFee)} subtotal plus $0.30). ` +
       `Total due on this invoice: ${moneyCents(totalDueCents)}, payable by card through Stripe. ` +
       `To pay: open the checkout under Messages on AuctionFloor with your access code and tap "Pay by card on Stripe" — you'll enter your card on Stripe's secure checkout page, and AuctionFloor marks the invoice paid only after Stripe verifies the payment. The Stripe account (${STRIPE_ACCOUNT_NAME}) is live, so this is a real card payment. ` +
       `The seller, ${row.sellerName}, can be reached at ${sellerContact} to arrange pickup. ` +
-      `When the car is picked up, both you and the seller confirm the pickup in the checkout — that's when the seller gets paid. Selling is free for the seller (no seller fee).` +
+      `When the ${itemWord} is picked up, both you and the seller confirm the pickup in the checkout — that's when the seller gets paid. Selling is free for the seller (no seller fee).` +
       deliveryLine + codeLine;
     const sellerBody =
       `Your ${car} sold for ${money(top.amount)}. Selling is free — there is no seller fee on this sale. ` +
@@ -159,7 +165,7 @@ export async function finalizeEndedAuctions() {
     const ownerFeeBody =
       `Fee notice — ${car} sold for ${money(top.amount)}. ` +
       `Seller fee: free ($0). ` +
-      `Buyer fee due: ${money(buyerFee)} (${buyerFeeRate(top.amount)} of the winning bid, from buyer ${top.bidderName}). ` +
+      `Buyer fee due: ${money(buyerFee)} (${buyerFeeRate(top.amount, row.side)} of the winning bid, from buyer ${top.bidderName}). ` +
       `Administrative fee due from the buyer: ${moneyCents(processingFee)} (2.9% of the ${money(top.amount + buyerFee)} subtotal plus $0.30). ` +
       `The buyer has been invoiced ${moneyCents(totalDueCents)} total, payable by card through the connected Stripe account (${STRIPE_ACCOUNT_NAME}, live mode); the seller is paid ${money(top.amount)} only after Stripe verifies the payment and both sides confirm pickup. ` +
       `Buyer contact: ${buyerContact}. Seller contact: ${sellerContact}.`;

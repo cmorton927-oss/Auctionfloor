@@ -40,7 +40,10 @@ export async function unsubscribeAlert(token) {
 }
 
 function alertBody(listing, token) {
-  const title = `${listing.year} ${listing.make} ${listing.model}${listing.trim ? ` ${listing.trim}` : ""}`;
+  const isMarketplace = listing.side === "marketplace";
+  const title = isMarketplace
+    ? (listing.itemTitle || "Marketplace item")
+    : `${listing.year} ${listing.make} ${listing.model}${listing.trim ? ` ${listing.trim}` : ""}`;
   const lines = [
     `New on AuctionFloor: ${title}`,
     ``,
@@ -50,9 +53,10 @@ function alertBody(listing, token) {
         ? `Price: $${listing.startingPrice}`
         : `Starting bid: $${listing.startingPrice}`,
     listing.listingType === "auction" && listing.buyNowPrice ? `Buy Now: $${listing.buyNowPrice}` : null,
+    isMarketplace && listing.category ? `Category: ${listing.category}` : null,
     `Condition: ${listing.condition}`,
     `Location: ${listing.location}${listing.zipCode ? ` ${listing.zipCode}` : ""}`,
-    `Mileage: ${Number(listing.mileage).toLocaleString("en-US")} miles`,
+    !isMarketplace && listing.mileage != null ? `Mileage: ${Number(listing.mileage).toLocaleString("en-US")} miles` : null,
     ``,
     listing.listingType === "auction" ? `See it and bid: ${APP_URL}/listing/${listing.id}` : `See it: ${APP_URL}/listing/${listing.id}`,
     ``,
@@ -71,7 +75,9 @@ export async function notifyNewListing(listing) {
     }
     const subs = await db.select().from(schema.alertSubscribers).where(eq(schema.alertSubscribers.active, true));
     if (!subs.length) return { sent: 0, skipped: false };
-    const title = `${listing.year} ${listing.make} ${listing.model}`;
+    const title = listing.side === "marketplace"
+      ? (listing.itemTitle || "Marketplace item")
+      : `${listing.year} ${listing.make} ${listing.model}`;
     let sent = 0;
     for (const sub of subs) {
       const ok = await sendEmail(sub.email, `New on AuctionFloor: ${title} — ${listing.location}`, alertBody(listing, sub.token));

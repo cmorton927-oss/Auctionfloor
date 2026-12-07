@@ -6,13 +6,16 @@ import { boolean, integer, pgTable, serial, text, timestamp } from "drizzle-orm/
 
 export const listings = pgTable("listings", {
   id: serial("id").primaryKey(),
-  year: integer("year").notNull(),
-  make: text("make").notNull(),
-  model: text("model").notNull(),
+  side: text("side").notNull().default("car"), // car | marketplace — the toggle at the top of the site; sides never mix
+  category: text("category"), // marketplace only: Auto Parts | Tools & Equipment | Electronics | Home & Garden | Sporting Goods | Collectibles | Other
+  itemTitle: text("item_title"), // marketplace only: the item's title (cars use year/make/model instead)
+  year: integer("year"), // car only (nullable since migration 0021 — marketplace items have no year)
+  make: text("make"), // car only
+  model: text("model"), // car only
   trim: text("trim"),
-  mileage: integer("mileage").notNull(),
-  condition: text("condition").notNull(), // Runs & drives | Runs, needs work | Not running | Parts / salvage
-  titleStatus: text("title_status").notNull(), // Clean title | Rebuilt / salvage title | No title — bill of sale | Lien / other
+  mileage: integer("mileage"), // car only
+  condition: text("condition").notNull(), // cars: Runs & drives | Runs, needs work | Not running | Parts / salvage; marketplace: New | Like New | Good | Fair | For Parts
+  titleStatus: text("title_status"), // car only: Clean title | Rebuilt / salvage title | No title — bill of sale | Lien / other
   location: text("location").notNull(),
   zipCode: text("zip_code"), // mandatory seller ZIP since migration 0013; must be within 250 miles of 37406
   description: text("description").notNull(),
