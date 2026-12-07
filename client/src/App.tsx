@@ -1582,6 +1582,9 @@ export function App() {
   const [filter, setFilter] = useState<"live" | "ending" | "ended" | "watched" | "all">("live");
   const [search, setSearch] = useState("");
   const [condition, setCondition] = useState("");
+  // Marketplace category browse filter ("All categories" = no filter).
+  // Cars have no categories, so this only applies on the Marketplace side.
+  const [category, setCategory] = useState("");
   const [sort, setSort] = useState<"ending" | "price_low" | "price_high" | "newest">("ending");
   const [view, setView] = useState<AppView>(() => viewFromPath(window.location.pathname));
   // Which side of the site is showing: cars, or the Marketplace
@@ -1621,6 +1624,7 @@ export function App() {
     const nextSide: Side = side === "car" ? "marketplace" : "car";
     setSide(nextSide);
     setCondition("");
+    setCategory("");
     setSearch("");
     const target: AppView = view.kind === "forsale" || view.kind === "trades" || view.kind === "sell" ? view : { kind: "floor" };
     goTo(target, nextSide);
@@ -1657,8 +1661,8 @@ export function App() {
 
   const sectionListingType = section === "forsale" ? "fixed" : section === "trades" ? "trade" : section === "steals" ? "all" : "auction";
   const auctions = useQuery({
-    queryKey: ["auctions", { search, filter, condition, sort, section, side }],
-    queryFn: () => api.listAuctions({ search, filter, condition, sort, listingType: sectionListingType, side }),
+    queryKey: ["auctions", { search, filter, condition, sort, section, side, category }],
+    queryFn: () => api.listAuctions({ search, filter, condition, sort, listingType: sectionListingType, side, category }),
     refetchInterval: 15000,
   });
   const queryClient = useQueryClient();
@@ -1741,6 +1745,15 @@ export function App() {
                 </button>
               ))}
             </nav>
+            {side === "marketplace" && (
+              <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 mb-4" role="tablist" aria-label="Browse Marketplace by category">
+                {["", ...MARKETPLACE_CATEGORIES].map((c) => (
+                  <button key={c || "all"} type="button" role="tab" aria-selected={category === c} onClick={() => setCategory(c)} className={`shrink-0 px-4 py-2 rounded-full font-display text-lg font-semibold uppercase tracking-wide ${category === c ? "bg-[var(--text)] text-[var(--bg)]" : "bg-[var(--surface)] border border-[var(--border)]"}`}>
+                    {c || "All categories"}
+                  </button>
+                ))}
+              </div>
+            )}
             {section !== "floor" && (
               <div className="mb-4">
                 <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase leading-none">{section === "forsale" ? "For Sale" : section === "steals" ? "Steals & Deals" : "Trades Only"}</h1>
@@ -1799,7 +1812,7 @@ export function App() {
               : auctions.error ? <p className="py-16 text-center text-[var(--danger)]">Couldn't load auctions. <button type="button" className="underline" onClick={() => auctions.refetch()} aria-label="Retry loading auctions">Retry</button></p>
               : listings.length === 0 ? (
                 <div className="py-14 text-center bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-2xl mt-6 px-6">
-                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : section === "steals" ? "No steals right now" : section === "forsale" ? "Nothing for sale yet" : section === "trades" ? "No trades listed yet" : side === "marketplace" ? "The marketplace is empty" : "The floor is empty"}</p>
+                  <p className="font-display text-3xl font-bold uppercase">{filter === "watched" ? "Nothing on your watchlist yet" : filter === "ended" ? "No ended auctions yet" : section === "steals" ? "No steals right now" : section === "forsale" ? "Nothing for sale yet" : section === "trades" ? "No trades listed yet" : side === "marketplace" ? (category ? `No ${category} items yet` : "The marketplace is empty") : "The floor is empty"}</p>
                   <p className="text-[var(--dim)] mt-2 max-w-md mx-auto">{filter === "watched" ? `Tap ☆ Watch on any ${side === "marketplace" ? "item" : "car"} and it'll wait for you here.` : section === "floor" ? `No ${side === "marketplace" ? "items" : "cars"} match right now. Be the first to put one on the block — listing is free and takes about two minutes.` : `No ${side === "marketplace" ? "items" : "cars"} match right now. List one yourself — it's free and takes about two minutes.`}</p>
                   {filter !== "watched" && <button type="button" onClick={() => goToView("sell")} className="mt-5 px-6 py-3 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase" aria-label={side === "marketplace" ? "List the first item" : "List the first car"}>{side === "marketplace" ? "List an item" : "List a car"}</button>}
                 </div>

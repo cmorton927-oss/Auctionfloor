@@ -241,6 +241,8 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
     condition: z.string().default(""), sort: z.enum(["ending", "price_low", "price_high", "newest"]).default("ending"),
     listingType: z.enum(["all", "auction", "fixed", "trade"]).default("all"),
     side: z.enum(["car", "marketplace"]).default("car"),
+    // Marketplace category browse filter (ignored on the car side).
+    category: z.string().default(""),
   }), req.body);
   await finalizeEndedAuctions();
   const rows = await db.select().from(schema.listings).orderBy(asc(schema.listings.endsAt));
@@ -272,6 +274,7 @@ api.post("/listAuctions", asyncHandler(async (req, res) => {
     ? `${l.itemTitle ?? ""} ${l.category ?? ""} ${l.location}`.toLowerCase().includes(q)
     : `${l.year} ${l.make} ${l.model} ${l.trim ?? ""} ${l.location}`.toLowerCase().includes(q));
   if (args.condition) filtered = filtered.filter((l) => l.condition === args.condition);
+  if (args.category && args.side === "marketplace") filtered = filtered.filter((l) => l.category === args.category);
   if (args.listingType !== "all") filtered = filtered.filter((l) => l.listingType === args.listingType);
   if (args.filter === "live") filtered = filtered.filter((l) => !l.isEnded);
   if (args.filter === "ended") filtered = filtered.filter((l) => l.isEnded);

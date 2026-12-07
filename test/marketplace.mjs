@@ -11,6 +11,8 @@
 //   - fixed Buy Now and trade proposals work on marketplace items
 //   - invoice text names the 2.5% rate for marketplace sales
 //   - relist keeps the marketplace side
+//   - listAuctions category filter browses the marketplace floor by
+//     category (All = no filter; unknown category = nothing)
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 
@@ -216,6 +218,26 @@ async function main() {
     eq(relisted.itemTitle, "Socket set", "relist keeps item title");
     eq(relisted.category, "Tools & Equipment", "relist keeps category");
     console.log("marketplace relist OK:", relist.data.id);
+
+    // 10. Category browse filter: listAuctions with category= narrows
+    //    the marketplace floor to that category; no category = all.
+    const toolItem = await post("/api/createListing", { ...baseItem, itemTitle: "Filter test drill", category: "Tools & Equipment", startingPrice: 30, reservePrice: 0, buyNowPrice: 0 });
+    eq(toolItem.status, 200, "create category filter tools item status");
+    const elecItem = await post("/api/createListing", { ...baseItem, itemTitle: "Filter test radio", category: "Electronics", startingPrice: 40, reservePrice: 0, buyNowPrice: 0 });
+    eq(elecItem.status, 200, "create category filter electronics item status");
+    const toolsOnly = await post("/api/listAuctions", { filter: "all", listingType: "all", side: "marketplace", category: "Tools & Equipment" });
+    assert.ok(toolsOnly.data.listings.some((l) => l.id === toolItem.data.id), "category Tools shows tools item");
+    assert.ok(!toolsOnly.data.listings.some((l) => l.id === elecItem.data.id), "category Tools hides electronics item");
+    const elecOnly = await post("/api/listAuctions", { filter: "all", listingType: "all", side: "marketplace", category: "Electronics" });
+    assert.ok(elecOnly.data.listings.some((l) => l.id === elecItem.data.id), "category Electronics shows electronics item");
+    assert.ok(!elecOnly.data.listings.some((l) => l.id === toolItem.data.id), "category Electronics hides tools item");
+    const noCat = await post("/api/listAuctions", { filter: "all", listingType: "all", side: "marketplace" });
+    assert.ok(noCat.data.listings.some((l) => l.id === toolItem.data.id), "no category shows tools item");
+    assert.ok(noCat.data.listings.some((l) => l.id === elecItem.data.id), "no category shows electronics item");
+    const bogus = await post("/api/listAuctions", { filter: "all", listingType: "all", side: "marketplace", category: "No Such Category" });
+    assert.ok(!bogus.data.listings.some((l) => l.id === toolItem.data.id), "unknown category hides tools item");
+    assert.ok(!bogus.data.listings.some((l) => l.id === elecItem.data.id), "unknown category hides electronics item");
+    console.log("marketplace category filter OK");
 
     console.log("\nMARKETPLACE TEST PASSED");
   } finally {
