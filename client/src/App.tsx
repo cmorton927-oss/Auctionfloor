@@ -169,6 +169,9 @@ function CarGallery({ listing }: { listing: Listing }) {
 
 function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now: number; onOpen: () => void; onWatch: () => void }) {
   const cd = countdown(listing.endsAt, now);
+  // Server's isEnded wins: a visitor with a wrong device clock must never see
+  // "Time left" next to a "View result" button.
+  const ended = listing.isEnded || cd.ended;
   const listingType = listing.listingType ?? "auction";
   const isMarketplace = listing.side === "marketplace";
   const price = listingType === "trade" ? null : (listing.currentBid ?? listing.startingPrice);
@@ -201,9 +204,9 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
               </>
             )}
           </div>
-          <div className={`text-right ${cd.ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}`}>
-            <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Ended" : "Time left"}</p>
-            <p className="font-display text-xl font-semibold tabular leading-none">{cd.label}</p>
+          <div className={`text-right ${ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}`}>
+            <p className="text-[11px] uppercase tracking-widest">{ended ? "Ended" : "Time left"}</p>
+            <p className="font-display text-xl font-semibold tabular leading-none">{ended ? "Ended" : cd.label}</p>
           </div>
         </div>
         <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`${listingType === "trade" ? "Propose a trade for" : listingType === "fixed" ? "Buy" : "Bid on"} ${listingName(listing)}`}>
@@ -450,6 +453,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
   const side = (listing.side ?? "car") as Side;
   const itemWord = side === "marketplace" ? "item" : "car";
   const cd = countdown(listing.endsAt, now);
+  // Server's isEnded wins (see ListingCard): a wrong device clock must never
+  // show "Time left" on a listing the server already ended.
+  const ended = listing.isEnded || cd.ended;
   const price = listing.currentBid ?? listing.startingPrice;
   const minBid = listing.currentBid != null ? listing.currentBid + 1 : listing.startingPrice;
   const suggested = listing.currentBid != null ? listing.currentBid + 100 : listing.startingPrice;
@@ -502,9 +508,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                 </>
               )}
             </div>
-            <div className={cd.ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}>
-              <p className="text-[11px] uppercase tracking-widest">{cd.ended ? "Listing ended" : "Time left"}</p>
-              <p className="font-display text-4xl font-bold tabular leading-none">{cd.label}</p>
+            <div className={ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}>
+              <p className="text-[11px] uppercase tracking-widest">{ended ? "Listing ended" : "Time left"}</p>
+              <p className="font-display text-4xl font-bold tabular leading-none">{ended ? "Ended" : cd.label}</p>
             </div>
           </div>
 
