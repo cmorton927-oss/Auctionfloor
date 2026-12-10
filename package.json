@@ -36,7 +36,8 @@
     "test:listing-types": "node test/listing-types.mjs",
     "test:alert-subscribers": "node test/alert-subscribers.mjs",
     "test:relist": "node test/relist.mjs",
-    "test:marketplace": "node test/marketplace.mjs"
+    "test:marketplace": "node test/marketplace.mjs",
+    "test:contact": "node test/contact-messages.mjs"
   },
   "type": "module",
   "version": "1.0.0"

@@ -90,6 +90,8 @@ app.get("/sitemap.xml", async (req, res) => {
       { loc: `${APP_URL}/marketplace`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/marketplace/for-sale`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/marketplace/trades-only`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/contact`, changefreq: "monthly", priority: "0.5" },
+      { loc: `${APP_URL}/marketplace/contact`, changefreq: "monthly", priority: "0.5" },
       ...live.map((l) => ({ loc: `${APP_URL}/listing/${l.id}`, changefreq: "hourly", priority: "0.8" })),
     ];
     const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join("\n")}\n</urlset>\n`;

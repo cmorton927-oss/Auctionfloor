@@ -54,6 +54,20 @@ export const tradeProposals = pgTable("trade_proposals", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Public "Contact us" messages: stored first, then emailed to the
+// owner (fire-and-forget). The owner reads them in the Messages view
+// and stamps read_at when handled.
+export const contactMessages = pgTable("contact_messages", {
+  id: serial("id").primaryKey(),
+  senderName: text("sender_name").notNull(),
+  senderEmail: text("sender_email").notNull(),
+  topic: text("topic").notNull(), // Issue with a listing | Payment or invoice | Pickup or delivery | My account or bidding | Something else
+  message: text("message").notNull(),
+  listingRef: text("listing_ref"), // optional listing link or number the sender pasted in
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const bids = pgTable("bids", {
   id: serial("id").primaryKey(),
   listingId: integer("listing_id").notNull().references(() => listings.id),

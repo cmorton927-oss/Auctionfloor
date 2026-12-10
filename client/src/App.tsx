@@ -20,6 +20,9 @@ const ITEM_CONDITIONS = ["New", "Like New", "Good", "Fair", "For Parts"] as cons
 // under this amount. (Charles to confirm the "steal" line.)
 const STEALS_MAX_PRICE = 1000;
 
+// "Contact us" form topics — mirrored in server/api.js (CONTACT_TOPICS).
+const CONTACT_TOPICS = ["Issue with a listing", "Payment or invoice", "Pickup or delivery", "My account or bidding", "Something else"] as const;
+
 function money(n: number) { return "$" + n.toLocaleString(); }
 
 // Per-listing pages: every listing has a real URL (/listing/:id) that
@@ -34,7 +37,7 @@ function listingIdFromPath(pathname: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 type SectionView = { kind: "floor" } | { kind: "forsale" } | { kind: "steals" } | { kind: "trades" };
-type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" };
+type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" } | { kind: "contact" };
 type Side = "car" | "marketplace";
 // Section pages have real URLs, like /listing/:id — shareable and
 // loadable directly. Everything else lives at "/". Marketplace sections
@@ -51,6 +54,7 @@ function viewFromPath(pathname: string): AppView {
   if (rest === "/for-sale") return { kind: "forsale" };
   if (rest === "/steals-and-deals" && !mp) return { kind: "steals" };
   if (rest === "/trades-only") return { kind: "trades" };
+  if (rest === "/contact") return { kind: "contact" };
   return { kind: "floor" };
 }
 function pathForView(view: AppView, side: Side): string {
@@ -59,6 +63,7 @@ function pathForView(view: AppView, side: Side): string {
   if (view.kind === "forsale") return `${prefix}/for-sale`;
   if (view.kind === "steals") return "/steals-and-deals";
   if (view.kind === "trades") return `${prefix}/trades-only`;
+  if (view.kind === "contact") return `${prefix}/contact`;
   if (view.kind === "floor") return prefix || "/";
   return "/";
 }
@@ -1369,6 +1374,154 @@ function OwnerLoginForm() {
   );
 }
 
+// "Contact us" — public form. Anyone can write in about a listing, a
+// payment or invoice, pickup or delivery, their account or bidding, or
+// anything else. The message is stored and emailed to the owner; the
+// owner's phone and email are shown below for anyone who'd rather
+// reach out directly.
+function ContactView() {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [topic, setTopic] = useState<(typeof CONTACT_TOPICS)[number]>(CONTACT_TOPICS[0]);
+  const [listingRef, setListingRef] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const contact = useQuery({ queryKey: ["ownerContact"], queryFn: () => api.getOwnerContact({}) });
+  const inputCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base";
+  const labelCls = "text-xs font-semibold uppercase tracking-widest text-[var(--dim)]";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = message.trim();
+    if (trimmed.length < 10) { setMsg({ kind: "err", text: "Tell us a little more — at least 10 characters." }); return; }
+    if (trimmed.length > 2000) { setMsg({ kind: "err", text: "Keep it under 2,000 characters." }); return; }
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.submitContactMessage({
+        senderName: name.trim(), senderEmail: email.trim(), topic,
+        listingRef: listingRef.trim() || undefined, message: trimmed,
+      });
+      setSent(true);
+      setMsg({ kind: "ok", text: "Thanks — your message is on its way and we'll get back to you." });
+    } catch (err) {
+      setMsg({ kind: "err", text: err instanceof Error ? err.message : "Couldn't send your message — try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="pb-10">
+      <h2 className="font-display text-4xl font-bold uppercase leading-none">Contact us</h2>
+      <p className="text-sm text-[var(--dim)] mt-2">Something wrong with a listing, a payment, or a pickup — or anything else at all? Send us a message and we'll get back to you.</p>
+
+      {sent ? (
+        <div className="py-12 text-center bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-2xl mt-4 px-6">
+          <p className="font-display text-3xl font-bold uppercase">Message sent</p>
+          <p className="text-[var(--dim)] mt-2">Thanks — your message is on its way and we'll get back to you.</p>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="max-w-lg mt-4 flex flex-col gap-3">
+          <div>
+            <label htmlFor="contact-name" className={labelCls}>Your name</label>
+            <input id="contact-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" autoComplete="name" maxLength={80} className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="contact-email" className={labelCls}>Your email</label>
+            <input id="contact-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" maxLength={160} className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="contact-topic" className={labelCls}>What's this about?</label>
+            <select id="contact-topic" value={topic} onChange={(e) => setTopic(e.target.value as (typeof CONTACT_TOPICS)[number])} className={inputCls}>
+              {CONTACT_TOPICS.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="contact-listing" className={labelCls}>Listing link or number <span className="normal-case tracking-normal">(optional)</span></label>
+            <input id="contact-listing" value={listingRef} onChange={(e) => setListingRef(e.target.value)} placeholder="Paste a listing link or number, if it's about one" maxLength={200} className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="contact-message" className={labelCls}>Your message</label>
+            <textarea id="contact-message" required value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Tell us what's going on…" rows={6} maxLength={2000} className={`${inputCls} resize-y`} />
+            <p className="text-xs text-[var(--dim)] mt-1">{message.trim().length} / 2,000 characters · at least 10</p>
+          </div>
+          {msg && <p role={msg.kind === "err" ? "alert" : "status"} className={`text-sm font-semibold ${msg.kind === "err" ? "text-[var(--danger)]" : "text-green-600"}`}>{msg.text}</p>}
+          <div>
+            <button type="submit" disabled={busy} className="px-6 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase disabled:opacity-50">
+              {busy ? "Sending…" : "Send message"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {contact.data?.isSet && (
+        <div className="max-w-lg mt-8 bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+          <h3 className="font-display text-2xl font-bold uppercase">Prefer to reach us directly?</h3>
+          <p className="text-sm text-[var(--dim)] mt-1">
+            {contact.data.ownerName ? <>{contact.data.ownerName} · </> : null}
+            {contact.data.ownerPhone ? <a href={`tel:${contact.data.ownerPhone.replace(/[^+\d]/g, "")}`} className="font-semibold underline underline-offset-4">{contact.data.ownerPhone}</a> : null}
+            {contact.data.ownerPhone && contact.data.ownerEmail ? " · " : null}
+            {contact.data.ownerEmail ? <a href={`mailto:${contact.data.ownerEmail}`} className="font-semibold underline underline-offset-4">{contact.data.ownerEmail}</a> : null}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Owner inbox section for the public "Contact us" messages: newest
+// first, with a mark-as-handled action that stamps read_at.
+function ContactMessagesPanel() {
+  const queryClient = useQueryClient();
+  const contactMsgs = useQuery({
+    queryKey: ["contactMessages"],
+    queryFn: () => api.listContactMessages({}),
+    refetchInterval: 15000,
+  });
+  const markMut = useMutation({
+    mutationFn: (id: number) => api.markContactMessageRead({ id }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["contactMessages"] }),
+  });
+  const fmt = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const unread = (contactMsgs.data?.messages ?? []).filter((m) => !m.readAt).length;
+
+  return (
+    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+      <h3 className="font-display text-2xl font-bold uppercase">Contact messages{unread > 0 ? ` — ${unread} new` : ""}</h3>
+      <p className="text-sm text-[var(--dim)] mt-1">Messages from the Contact page, newest first. Mark one handled once you've dealt with it.</p>
+      {contactMsgs.isPending ? <p className="py-6 text-center text-[var(--dim)]">Loading contact messages…</p>
+        : contactMsgs.error ? <p className="py-6 text-center text-[var(--danger)]">Couldn't load contact messages. <button type="button" className="underline" onClick={() => contactMsgs.refetch()} aria-label="Retry loading contact messages">Retry</button></p>
+        : !contactMsgs.data || contactMsgs.data.messages.length === 0 ? (
+          <p className="py-6 text-center text-[var(--dim)]">No contact messages yet — the first one from the Contact page will land here.</p>
+        ) : (
+          <div className="flex flex-col gap-3 mt-3">
+            {contactMsgs.data.messages.map((m) => (
+              <article key={m.id} className={`border rounded-2xl p-4 ${m.readAt ? "border-[var(--border)]" : "border-[var(--accent-strong)]"}`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{m.senderName} · <a href={`mailto:${m.senderEmail}`} className="underline underline-offset-4 break-all">{m.senderEmail}</a></p>
+                    <p className="text-xs text-[var(--dim)] mt-0.5">{m.topic}{m.listingRef ? ` · Listing: ${m.listingRef}` : ""} · {fmt(m.createdAt)}</p>
+                  </div>
+                  {m.readAt ? (
+                    <span className="text-[11px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[var(--surface2)] border border-[var(--border)]">Handled</span>
+                  ) : (
+                    <button type="button" onClick={() => markMut.mutate(m.id)} disabled={markMut.isPending} className="text-[11px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-[var(--accent-strong)] text-black disabled:opacity-50">
+                      Mark handled
+                    </button>
+                  )}
+                </div>
+                <p className="text-sm mt-2 whitespace-pre-wrap break-words">{m.message}</p>
+              </article>
+            ))}
+          </div>
+        )}
+    </div>
+  );
+}
+
 function MessagesView({ onOpenListing }: { onOpenListing: (id: number) => void }) {
   const [tab, setTab] = useState<"mine" | "owner">("mine");
   const [code, setCode] = useState("");
@@ -1436,6 +1589,7 @@ function MessagesView({ onOpenListing }: { onOpenListing: (id: number) => void }
           <OwnerSettingsForm />
           <AlertSubscriberCount />
           <DeliveryRequestsPanel />
+          <ContactMessagesPanel />
           {owner.isPending ? <p className="py-8 text-center text-[var(--dim)]">Loading fee notices…</p>
             : owner.error ? <p className="py-8 text-center text-[var(--danger)]">Couldn't load fee notices. <button type="button" className="underline" onClick={() => owner.refetch()} aria-label="Retry loading fee notices">Retry</button></p>
             : !owner.data || owner.data.messages.length === 0 ? (
@@ -1632,10 +1786,10 @@ export function App() {
     setCondition("");
     setCategory("");
     setSearch("");
-    const target: AppView = view.kind === "forsale" || view.kind === "trades" || view.kind === "sell" ? view : { kind: "floor" };
+    const target: AppView = view.kind === "forsale" || view.kind === "trades" || view.kind === "sell" || view.kind === "contact" ? view : { kind: "floor" };
     goTo(target, nextSide);
   }
-  function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades") {
+  function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades" | "contact") {
     goTo({ kind });
   }
   useEffect(() => {
@@ -1715,6 +1869,9 @@ export function App() {
             <button type="button" onClick={() => goToView("messages")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Open messages">
               Messages
             </button>
+            <button type="button" onClick={() => goToView("contact")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Contact us">
+              Contact
+            </button>
             <button type="button" onClick={() => goToView("sell")} className="px-3 sm:px-4 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label={side === "marketplace" ? "List an item — sell or auction it, or trade it" : "Sell a car — list it for auction, sale, or trade"}>
               {side === "marketplace" ? "+ List an item" : "+ Sell a car"}
             </button>
@@ -1734,6 +1891,11 @@ export function App() {
           <div>
             <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
             <MessagesView onOpenListing={openListing} />
+          </div>
+        ) : view.kind === "contact" ? (
+          <div>
+            <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
+            <ContactView />
           </div>
         ) : view.kind === "sell" ? (
           <div>
@@ -1857,6 +2019,7 @@ export function App() {
               <p><strong className="text-[var(--text)]">How it works:</strong> anyone lists a {side === "marketplace" ? "item" : "car"} with a starting bid and a clock. Highest bid when the clock runs out wins (reserve must be met if the seller set one). If the seller set a Buy Now price, any buyer can end the auction early by paying it — same invoice, buyer fee, and administrative fee as winning a bid. Bids in the final 2 minutes extend the auction by 2 minutes so nobody gets sniped. First-time bidders verify their card with a one-time $10 refundable deposit — a temporary hold, never charged, that drops off automatically. Contact info — mobile phone and email — is required to list and to bid: the moment an auction is won, the buyer is invoiced by email, buyer and seller get each other's contact info, and the site owner gets the win and fee message too. The buyer pays the invoice by card on Stripe's secure checkout page, and the invoice counts as paid only once Stripe verifies it; when the {side === "marketplace" ? "item" : "car"} is picked up, both buyer and seller confirm the pickup in the checkout under Messages — and that's when the seller gets paid. Prefer delivery? Either side can ask the site owner to arrange delivery from seller to buyer from the same checkout. Delivery is priced per trip — no flat rate and no per-mile rate: the owner personally quotes the cost for the trip from the pickup and delivery addresses and notes entered, and that quoted price is shown to both buyer and seller in the checkout before either side agrees to it.</p>
               <p className="mt-2"><strong className="text-[var(--text)]">{side === "marketplace" ? "Fees when an item sells:" : "Fees when a car sells:"}</strong> selling is free — the seller pays no fee. {side === "marketplace" ? "The buyer pays 2.5% of the winning bid on top of it, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees." : "The buyer pays 5% of the winning bid on anything under $5,000, and 2.5% on $5,000 or more, on top of the winning bid, plus an administrative fee of 2.9% of the subtotal (winning bid + buyer fee) plus $0.30. No sale, no fees."}</p>
               <p className="mt-2"><strong className="text-[var(--text)]">More ways to buy:</strong> {side === "marketplace" ? "For Sale items have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Trades Only items have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade." : <>For Sale cars have one set price — buy it now at that price, with the same invoice, buyer fee, and administrative fee as winning an auction. Steals &amp; Deals is every live car at {money(STEALS_MAX_PRICE)} or less. Trades Only cars have no cash price: send the seller a trade proposal and work it out directly — no payment goes through AuctionFloor on a trade.</>}</p>
+              <p className="mt-2"><strong className="text-[var(--text)]">Need help?</strong> Something wrong with a listing, a payment, or a pickup — or anything else at all — <button type="button" onClick={() => goToView("contact")} className="font-semibold underline underline-offset-4" aria-label="Contact us">contact us</button> and we'll get back to you.</p>
             </footer>
           </>
         )}

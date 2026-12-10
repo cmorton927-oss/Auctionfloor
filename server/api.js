@@ -37,6 +37,8 @@ const TITLES = ["Clean title", "Rebuilt / salvage title", "No title — bill of 
 // required field on the listing form; conditions replace the car ones.
 const MARKETPLACE_CATEGORIES = ["Auto Parts", "Tools & Equipment", "Electronics", "Home & Garden", "Sporting Goods", "Collectibles", "Other"];
 const ITEM_CONDITIONS = ["New", "Like New", "Good", "Fair", "For Parts"];
+// Public "Contact us" form topics (also mirrored in client/src/App.tsx).
+const CONTACT_TOPICS = ["Issue with a listing", "Payment or invoice", "Pickup or delivery", "My account or bidding", "Something else"];
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -657,6 +659,35 @@ api.post("/proposeTrade", asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---- "Contact us" (public) ------------------------------------------
+// Same shape as proposeTrade: validate, store the row first, then email
+// the owner fire-and-forget. A failed or unconfigured email provider
+// never blocks the sender's confirmation.
+api.post("/submitContactMessage", asyncHandler(async (req, res) => {
+  const args = parseBody(z.object({
+    senderName: z.string().trim().min(1, "Your name is required").max(80),
+    senderEmail: emailField,
+    topic: z.enum(CONTACT_TOPICS, { errorMap: () => ({ message: "Pick a topic for your message" }) }),
+    listingRef: z.string().trim().max(200).optional(),
+    message: z.string().trim().min(10, "Tell us a little more — at least 10 characters").max(2000),
+  }), req.body);
+  const listingRef = (args.listingRef ?? "").trim() || null;
+  await db.insert(schema.contactMessages).values({
+    senderName: args.senderName.trim(),
+    senderEmail: args.senderEmail.trim(),
+    topic: args.topic,
+    message: args.message.trim(),
+    listingRef,
+  });
+  // Fire-and-forget: store first, then notify; never block the response.
+  getOwnerSettingsRow().then((owner) => {
+    if (!owner?.ownerEmail) return;
+    const body = `New contact message on AuctionFloor.\n\nFrom: ${args.senderName.trim()} <${args.senderEmail.trim()}>\nTopic: ${args.topic}${listingRef ? `\nListing: ${listingRef}` : ""}\n\n${args.message.trim()}`;
+    sendEmail(owner.ownerEmail, `AuctionFloor contact: ${args.topic}`, body).catch(() => {});
+  }).catch(() => {});
+  res.json({ ok: true });
+}));
+
 // Has this email completed the one-time $10 deposit? Lets the bid form
 // show the right note before the bidder tries to bid.
 api.post("/bidderStatus", asyncHandler(async (req, res) => {
@@ -1142,6 +1173,27 @@ api.post("/listDeliveryRequests", requireOwner, asyncHandler(async (req, res) =>
   });
 }));
 
+// ---- Contact messages (owner only) ------------------------------------
+// The "Contact us" form stores rows in contact_messages (not the sale
+// messages table); the owner reads them in the Messages view and stamps
+// read_at when handled.
+api.post("/listContactMessages", requireOwner, asyncHandler(async (req, res) => {
+  const rows = await db.select().from(schema.contactMessages).orderBy(desc(schema.contactMessages.createdAt));
+  res.json({
+    messages: rows.map((m) => ({
+      id: m.id, senderName: m.senderName, senderEmail: m.senderEmail, topic: m.topic,
+      message: m.message, listingRef: m.listingRef ?? null,
+      readAt: iso(m.readAt), createdAt: iso(m.createdAt),
+    })),
+  });
+}));
+
+api.post("/markContactMessageRead", requireOwner, asyncHandler(async (req, res) => {
+  const args = parseBody(z.object({ id: z.number().int().positive() }), req.body);
+  await db.update(schema.contactMessages).set({ readAt: new Date() }).where(eq(schema.contactMessages.id, args.id));
+  res.json({ ok: true });
+}));
+
 api.post("/listOwnerMessages", requireOwner, asyncHandler(async (req, res) => {
   await finalizeEndedAuctions();
   const rows = await db.select().from(schema.messages).orderBy(desc(schema.messages.createdAt));
@@ -1156,12 +1208,15 @@ api.post("/listOwnerMessages", requireOwner, asyncHandler(async (req, res) => {
   });
 }));
 
+// The saved owner contact (name/phone/email) is public by design — the
+// Contact page shows it so anyone can reach the owner directly. Only
+// isOwner is login-gated; it decides whether the owner tab and the
+// contact-settings form are shown.
 api.post("/getOwnerContact", asyncHandler(async (req, res) => {
   const owner = await ownerFromRequest(req);
-  if (!owner) return res.json({ ownerName: "", ownerPhone: "", ownerEmail: "", isSet: false, isOwner: false });
   const row = await getOwnerSettingsRow();
-  if (!row) return res.json({ ownerName: "", ownerPhone: "", ownerEmail: "", isSet: false, isOwner: true });
-  res.json({ ownerName: row.ownerName, ownerPhone: row.ownerPhone, ownerEmail: row.ownerEmail, isSet: true, isOwner: true });
+  if (!row) return res.json({ ownerName: "", ownerPhone: "", ownerEmail: "", isSet: false, isOwner: Boolean(owner) });
+  res.json({ ownerName: row.ownerName, ownerPhone: row.ownerPhone, ownerEmail: row.ownerEmail, isSet: true, isOwner: Boolean(owner) });
 }));
 
 api.post("/saveOwnerContact", requireOwner, asyncHandler(async (req, res) => {

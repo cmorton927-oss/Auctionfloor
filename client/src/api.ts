@@ -54,6 +54,13 @@ export const api = {
     call("getOwnerContact", args) as Promise<{
       ownerName: string; ownerPhone: string; ownerEmail: string; isSet: boolean; isOwner: boolean;
     }>,
+  submitContactMessage: (args: { senderName: string; senderEmail: string; topic: string; listingRef?: string; message: string }) =>
+    call("submitContactMessage", args) as Promise<{ ok: true }>,
+  listContactMessages: (args: Record<string, unknown>) =>
+    call("listContactMessages", args) as Promise<{
+      messages: Array<{ id: number; senderName: string; senderEmail: string; topic: string; message: string; listingRef: string | null; readAt: string | null; createdAt: string }>;
+    }>,
+  markContactMessageRead: (args: { id: number }) => call("markContactMessageRead", args) as Promise<{ ok: true }>,
   saveOwnerContact: (args: { ownerName: string; ownerPhone: string; ownerEmail: string }) =>
     call("saveOwnerContact", args) as Promise<{ ok: true }>,
   ownerStatus: () =>
