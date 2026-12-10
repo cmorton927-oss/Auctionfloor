@@ -112,7 +112,7 @@ function countdown(endsAt: string, now: number) {
 function CarVisual({ listing, large }: { listing: Listing; large?: boolean }) {
   const isMarketplace = listing.side === "marketplace";
   if (listing.imageUrl) {
-    return <img src={listing.imageUrl} alt={listingName(listing)} className={`w-full object-cover ${large ? "h-64 sm:h-80" : "h-44"}`} loading="lazy" />;
+    return <img src={listing.imageUrl} alt={listingName(listing)} className={`w-full object-contain bg-[#1c1d20] ${large ? "h-64 sm:h-80" : "h-44"}`} loading="lazy" />;
   }
   return (
     <div className={`w-full ${large ? "h-64 sm:h-80" : "h-44"} flex flex-col items-center justify-center bg-[#1c1d20] text-[#f4f1ea] relative overflow-hidden`} aria-hidden="true">
@@ -158,7 +158,7 @@ function CarGallery({ listing }: { listing: Listing }) {
   }
   return (
     <div>
-      <img src={current} alt={`${listingName(listing)} — photo ${Math.min(selected, photos.length - 1) + 1} of ${photos.length}`} className="w-full object-cover h-64 sm:h-80" />
+      <img src={current} alt={`${listingName(listing)} — photo ${Math.min(selected, photos.length - 1) + 1} of ${photos.length}`} className="w-full object-contain bg-[#1c1d20] h-64 sm:h-80" />
       {photos.length > 1 && (
         <div className="flex gap-2 p-3 overflow-x-auto" role="group" aria-label="More photos of this vehicle">
           {photos.map((src, i) => (
