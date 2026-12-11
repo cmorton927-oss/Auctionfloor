@@ -138,6 +138,7 @@ async function toListingOut(row, bidRows, watchedIds, sale, photoPaths = []) {
     sale: sale
       ? {
           status: sale.status,
+          soldOffline: sale.soldOffline ?? false,
           amount: sale.amount ?? null,
           buyerFee: sale.buyerFee ?? null,
           sellerFee: sale.sellerFee ?? null,
@@ -492,6 +493,39 @@ api.post("/relistListing", requireOwner, asyncHandler(async (req, res) => {
   res.json({ id: inserted[0].id });
 }));
 
+// Owner-only: mark a listing sold outside AuctionFloor (cash sale, or
+// any sale that didn't go through the site). Records a "sold" sale row
+// with no invoice, no buyer fee, and no Stripe checkout — the money
+// moved off-platform. Ends the listing now so bidding stops and the
+// card shows Sold; finalizeEndedAuctions skips it because a sale row
+// already exists, and relistListing already refuses sold cars. Works
+// on live listings and on ended listings that never sold (an existing
+// no_sale / reserve_not_met row is upgraded in place — listing_id is
+// unique on sales). Refuses listings that already closed into a sale.
+api.post("/markListingSold", requireOwner, asyncHandler(async (req, res) => {
+  const args = parseBody(z.object({
+    listingId: z.number().int().positive(),
+    soldPrice: z.number().int().min(1).max(10000000).optional(),
+  }), req.body);
+  const rows = await db.select().from(schema.listings).where(eq(schema.listings.id, args.listingId));
+  const listing = rows[0];
+  if (!listing) throw new Error("Listing not found");
+  const existingSale = await db.select().from(schema.sales).where(eq(schema.sales.listingId, args.listingId));
+  if (existingSale.length > 0 && existingSale[0].status === "sold") throw new Error("That listing already closed — it can't be marked sold again.");
+  const saleValues = {
+    status: "sold", soldOffline: true,
+    winnerName: "Cash sale", amount: args.soldPrice ?? null,
+    buyerFee: 0, sellerFee: 0, processingFee: 0,
+  };
+  if (existingSale.length > 0) {
+    await db.update(schema.sales).set(saleValues).where(eq(schema.sales.id, existingSale[0].id));
+  } else {
+    await db.insert(schema.sales).values({ listingId: args.listingId, ...saleValues });
+  }
+  await db.update(schema.listings).set({ endsAt: new Date() }).where(eq(schema.listings.id, args.listingId));
+  res.json({ ok: true });
+}));
+
 // New-listing email alerts: subscribe with just an email address, and
 // unsubscribe from the link in any alert email.
 api.post("/subscribeAlerts", asyncHandler(async (req, res) => {
@@ -538,6 +572,11 @@ api.post("/placeBid", asyncHandler(async (req, res) => {
   if (!listing) throw new Error("Listing not found");
   if (new Date(listing.endsAt).getTime() <= Date.now()) throw new Error("This auction has ended");
   if ((listing.listingType ?? "auction") !== "auction") throw new Error("This listing isn't an auction — bidding isn't open on it.");
+  // A listing the owner marked sold (cash sale) already has a sale row —
+  // its clock was ended too, but refuse explicitly so a bid can never
+  // land on a sold car even if the clock check is ever bypassed.
+  const existingSale = await db.select().from(schema.sales).where(eq(schema.sales.listingId, args.listingId));
+  if (existingSale.length > 0) throw new Error("This auction has already closed");
   const bidRows = await db.select().from(schema.bids).where(eq(schema.bids.listingId, args.listingId)).orderBy(desc(schema.bids.amount));
   const top = bidRows[0];
   const minimum = top ? top.amount + 1 : listing.startingPrice;
@@ -840,6 +879,12 @@ api.post("/confirmDeposit", asyncHandler(async (req, res) => {
   if (!listing) return res.json({ ok: true, placed: false, reason: "That listing is gone — but your card is verified for next time.", listingId });
   if (new Date(listing.endsAt).getTime() <= Date.now()) {
     return res.json({ ok: true, placed: false, reason: "That auction ended while you were verifying — your card is verified for next time.", listingId });
+  }
+  // A listing the owner marked sold (cash sale) already has a sale row —
+  // refuse the pending bid / Buy Now the same way the live endpoints do.
+  const closedSale = await db.select().from(schema.sales).where(eq(schema.sales.listingId, listingId));
+  if (closedSale.length > 0) {
+    return res.json({ ok: true, placed: false, reason: "That auction already closed — but your card is verified for next time.", listingId });
   }
   if (md.kind === "buynow") {
     const existingSale = await db.select().from(schema.sales).where(eq(schema.sales.listingId, listingId));

@@ -26,6 +26,8 @@ export const api = {
   createListing: (args: Record<string, unknown>) => call("createListing", args) as Promise<{ id: number }>,
   relistListing: (args: { listingId: number; durationHours: number; startingPrice: number; reservePrice: number; buyNowPrice: number }) =>
     call("relistListing", args) as Promise<{ id: number }>,
+  markListingSold: (args: { listingId: number; soldPrice?: number }) =>
+    call("markListingSold", args) as Promise<{ ok: true }>,
   placeBid: (args: Record<string, unknown>) =>
     call("placeBid", args) as Promise<{ ok?: boolean; extended?: boolean; newEndsAt?: string; needsDeposit?: boolean; checkoutUrl?: string; sessionId?: string }>,
   buyNow: (args: Record<string, unknown>) =>

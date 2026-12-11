@@ -89,6 +89,7 @@ export const sales = pgTable("sales", {
   id: serial("id").primaryKey(),
   listingId: integer("listing_id").notNull().unique().references(() => listings.id),
   status: text("status").notNull(), // sold | no_sale | reserve_not_met
+  soldOffline: boolean("sold_offline").notNull().default(false), // cash sale outside AuctionFloor: no invoice, no buyer fee, no Stripe
   winnerName: text("winner_name"),
   winnerPhone: text("winner_phone"),
   winnerEmail: text("winner_email"),

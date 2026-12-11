@@ -177,6 +177,7 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
   // Server's isEnded wins: a visitor with a wrong device clock must never see
   // "Time left" next to a "View result" button.
   const ended = listing.isEnded || cd.ended;
+  const sold = listing.sale?.status === "sold";
   const listingType = listing.listingType ?? "auction";
   const isMarketplace = listing.side === "marketplace";
   const price = listingType === "trade" ? null : (listing.currentBid ?? listing.startingPrice);
@@ -210,8 +211,8 @@ function ListingCard({ listing, now, onOpen, onWatch }: { listing: Listing; now:
             )}
           </div>
           <div className={`text-right ${ended ? "text-[var(--dim)]" : cd.urgent ? "text-[var(--danger)]" : ""}`}>
-            <p className="text-[11px] uppercase tracking-widest">{ended ? "Ended" : "Time left"}</p>
-            <p className="font-display text-xl font-semibold tabular leading-none">{ended ? "Ended" : cd.label}</p>
+            <p className="text-[11px] uppercase tracking-widest">{sold ? "Sold" : ended ? "Ended" : "Time left"}</p>
+            <p className="font-display text-xl font-semibold tabular leading-none">{sold ? "Sold" : ended ? "Ended" : cd.label}</p>
           </div>
         </div>
         <button type="button" onClick={onOpen} className="mt-2 w-full py-2.5 rounded-xl bg-[var(--text)] text-[var(--bg)] font-semibold text-sm" aria-label={`${listingType === "trade" ? "Propose a trade for" : listingType === "fixed" ? "Buy" : "Bid on"} ${listingName(listing)}`}>
@@ -449,6 +450,23 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
     },
     onError: (e) => setMsg({ kind: "err", text: e instanceof Error ? e.message : "Couldn't relist — try again." }),
   });
+  // Owner-only mark as sold: the car sold outside AuctionFloor (cash
+  // sale). The price is optional — leave it blank and the listing just
+  // shows Sold with no amount. Two taps to confirm, like Buy Now.
+  const [showMarkSold, setShowMarkSold] = useState(false);
+  const [soldPrice, setSoldPrice] = useState("");
+  const [confirmMarkSold, setConfirmMarkSold] = useState(false);
+  const markSoldMut = useMutation({
+    mutationFn: () => api.markListingSold({ listingId: id, soldPrice: soldPrice ? Number(soldPrice) : undefined }),
+    onSuccess: () => {
+      setShowMarkSold(false);
+      setConfirmMarkSold(false);
+      setMsg({ kind: "ok", text: "Marked as sold — the listing now shows Sold and bidding is closed." });
+      queryClient.invalidateQueries({ queryKey: ["auction", id] });
+      queryClient.invalidateQueries({ queryKey: ["auctions"] });
+    },
+    onError: (e) => setMsg({ kind: "err", text: e instanceof Error ? e.message : "Couldn't mark it sold — try again." }),
+  });
 
   if (detail.isPending) return <div className="p-6 text-center text-[var(--dim)]">Loading auction…</div>;
   if (detail.error || !detail.data) return <div className="p-6 text-center"><p className="text-[var(--danger)]">Couldn't load this auction.</p><button type="button" onClick={onClose} className="mt-3 underline">Back to auctions</button></div>;
@@ -464,6 +482,40 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
   const price = listing.currentBid ?? listing.startingPrice;
   const minBid = listing.currentBid != null ? listing.currentBid + 1 : listing.startingPrice;
   const suggested = listing.currentBid != null ? listing.currentBid + 100 : listing.startingPrice;
+  // Owner-only "Mark as sold" box: shown on a live listing and on an
+  // ended listing that didn't sell, never once the sale is recorded.
+  // Rendered in both places but only one branch is on screen at a time.
+  const alreadySold = listing.sale?.status === "sold";
+  const markSoldBox = ownerStatus.data?.isOwner && !alreadySold ? (
+    <div className="mt-4">
+      {!showMarkSold ? (
+        <button
+          type="button"
+          onClick={() => { setSoldPrice(""); setConfirmMarkSold(false); setMsg(null); setShowMarkSold(true); }}
+          className="px-6 py-2.5 rounded-xl border-2 border-[var(--text)] font-display text-lg font-bold uppercase"
+          aria-label={`Mark this ${itemWord} as sold`}
+        >
+          Mark as sold
+        </button>
+      ) : (
+        <form className="bg-[var(--surface)] rounded-xl p-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!confirmMarkSold) { setConfirmMarkSold(true); return; } setMsg(null); markSoldMut.mutate(); }}>
+          <p className="font-semibold">Sold outside AuctionFloor?</p>
+          <p className="text-xs text-[var(--dim)] mt-1">For a cash sale or any sale that didn't go through the site. The listing closes right away, shows Sold, and bidding stops — no invoice, no buyer fee, and no payment goes through AuctionFloor.</p>
+          <div className="mt-3">
+            <label htmlFor="sold-price" className="text-xs font-semibold uppercase tracking-widest text-[var(--dim)]">Cash sale price ($) — optional</label>
+            <input id="sold-price" type="number" inputMode="numeric" min={1} step={1} value={soldPrice} onChange={(e) => setSoldPrice(e.target.value)} placeholder="Leave blank if you'd rather not show it" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3 text-base tabular" />
+          </div>
+          <div className="flex flex-wrap gap-2 mt-4">
+            <button type="submit" disabled={markSoldMut.isPending} className="px-6 py-2.5 rounded-xl bg-[var(--accent-strong)] text-black font-display text-xl font-bold uppercase disabled:opacity-50" aria-label="Confirm mark as sold">
+              {markSoldMut.isPending ? "Marking…" : confirmMarkSold ? "Tap again to confirm — mark as sold" : "Mark as sold"}
+            </button>
+            <button type="button" onClick={() => { setShowMarkSold(false); setConfirmMarkSold(false); }} className="px-6 py-2.5 rounded-xl border-2 border-[var(--text)] font-display text-lg font-bold uppercase" aria-label="Cancel marking as sold">Cancel</button>
+          </div>
+          {msg && <p role="status" className={`mt-3 text-sm font-semibold ${msg.kind === "ok" ? "text-green-600" : "text-[var(--danger)]"}`}>{msg.text}</p>}
+        </form>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div className="pb-10">
@@ -522,7 +574,9 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
           {listing.isEnded ? (
             <div className="mt-5 bg-[var(--surface2)] rounded-xl p-4">
               <p className="font-display text-2xl font-semibold uppercase">Sale closed</p>
-              {listing.sale?.status === "sold" && listing.sale.amount != null ? (
+              {listing.sale?.status === "sold" && listing.sale.soldOffline ? (
+                <p className="text-sm mt-1">Sold{listing.sale.amount != null ? ` for ${money(listing.sale.amount)}` : ""} in a cash sale outside AuctionFloor — no invoice, no buyer fee, and no payment went through the site. The seller and buyer handled payment and pickup directly.</p>
+              ) : listing.sale?.status === "sold" && listing.sale.amount != null ? (
                 <>
                   <p className="text-sm mt-1">Winner: <strong>{listing.sale.winnerName}</strong> at {money(listing.sale.amount)}. The buyer has been invoiced the total below, payable by card through Stripe, and both sides got each other's contact info by text and email. The seller gets paid once Stripe verifies the invoice payment and both buyer and seller confirm the pickup — all tracked in the checkout under Messages.</p>
                   <p role="status" className="text-sm mt-2 font-semibold">Stripe payment status: {listing.sale.invoicePaidAt ? `Paid — verified by Stripe ${new Date(listing.sale.invoicePaidAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : listing.sale.stripePaymentStatus === "open" ? "Awaiting card payment on Stripe" : listing.sale.stripePaymentStatus === "creating" ? "Creating the Stripe checkout link…" : listing.sale.stripePaymentStatus === "expired" ? "Stripe checkout link expired" : "Not paid yet"} <span className="font-normal text-[var(--dim)]">(Stripe account: Cash 4 Cars C&B — live mode; real card payments.)</span></p>
@@ -596,6 +650,7 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
                       )}
                     </div>
                   )}
+                  {markSoldBox}
                 </>
               )}
             </div>
@@ -733,6 +788,8 @@ function DetailView({ id, now, onClose, onNotFound, onOpenListing, depositReturn
             )}
             </>
           )}
+
+          {!ended && markSoldBox}
 
           {listingType === "auction" && (
           <div className="mt-7">
