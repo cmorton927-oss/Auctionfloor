@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // ---------------------------------------------------------------------------
 // Faith Line shop + giveaway.
@@ -34,17 +34,93 @@ const SHIRTS = [
 
 const SHIRT_PRICE = "$29.99";
 
+// ---------------------------------------------------------------------------
+// Live entry counter + odds. Polls GET /api/giveaway/stats every 60s.
+// Any fetch failure hides the counter (returns null) — the page and
+// banner must never break because stats are unavailable.
+// ---------------------------------------------------------------------------
+
+type GiveawayStats = {
+  totalEntries: number;
+  breakdown: { apparel: number; postCar: number; buyCar: number; mailIn: number };
+  updatedAt: string;
+};
+
+function useGiveawayStats(): GiveawayStats | null {
+  const [stats, setStats] = useState<GiveawayStats | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/giveaway/stats");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (alive && typeof data?.totalEntries === "number") setStats(data);
+      } catch { /* counter just stays hidden */ }
+    };
+    load();
+    const t = window.setInterval(load, 60_000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, []);
+  return stats;
+}
+
+// "1 in N" for adding `myEntries` to the current pool.
+function oneIn(total: number, myEntries: number): number {
+  return Math.max(1, Math.round((total + myEntries) / myEntries));
+}
+
+function OddsPanel() {
+  const stats = useGiveawayStats();
+  if (!stats) return null;
+  const total = stats.totalEntries;
+  const b = stats.breakdown;
+  return (
+    <section
+      className="mt-6 rounded-2xl border-2 border-[var(--accent-strong)] bg-[var(--surface)] p-5 text-center"
+      aria-label="Live entries and your odds"
+    >
+      <p className="text-[11px] uppercase tracking-[0.25em] text-[var(--accent)] font-semibold">
+        Live count
+      </p>
+      <p className="font-display text-5xl sm:text-6xl font-bold uppercase leading-none mt-1">
+        {total.toLocaleString()} {total === 1 ? "entry" : "entries"} so far
+      </p>
+      <p className="text-sm text-[var(--dim)] mt-2">
+        Apparel {b.apparel.toLocaleString()} · Cars posted {b.postCar.toLocaleString()} ·
+        Cars bought {b.buyCar.toLocaleString()} · Mail-in {b.mailIn.toLocaleString()}
+      </p>
+      {total === 0 ? (
+        <p className="mt-4 text-base font-semibold">
+          Be the first entry — right now a shirt would hold 100% of the entries.
+        </p>
+      ) : (
+        <div className="mt-4 space-y-1 text-base">
+          <p>👕 Buy a shirt (29 entries) → about <strong>1 in {oneIn(total, 29).toLocaleString()}</strong> right now</p>
+          <p>🚗 Post or buy a car (50 entries) → about <strong>1 in {oneIn(total, 50).toLocaleString()}</strong> right now</p>
+        </div>
+      )}
+      <p className="text-xs text-[var(--dim)] mt-3">
+        Odds based on entries so far and change as more people enter. No purchase necessary.
+      </p>
+    </section>
+  );
+}
+
 // Dismissible promo banner under the header, linking to the shop.
 export function PromoBanner({ onShop, onGiveaway }: { onShop: () => void; onGiveaway: () => void }) {
   const [dismissed, setDismissed] = useState(() => {
     try { return window.localStorage.getItem("faith-line-giveaway-live-banner-dismissed") === "1"; } catch { return false; }
   });
+  const stats = useGiveawayStats();
   if (dismissed) return null;
   return (
     <div className="bg-[var(--accent-strong)] text-black">
       <div className="max-w-6xl mx-auto px-4 py-2 flex items-center justify-center gap-3 text-center">
         <p className="text-sm sm:text-base font-semibold">
-          $500 giveaway Dec 28–Jan 26 — earn entries buying Faith Line tees, posting a car, or buying a car.{" "}
+          {stats
+            ? `$500 giveaway Dec 28–Jan 26 — only ${stats.totalEntries.toLocaleString()} ${stats.totalEntries === 1 ? "entry" : "entries"} so far, odds are wide open! `
+            : "$500 giveaway Dec 28–Jan 26 — earn entries buying Faith Line tees, posting a car, or buying a car. "}
           <button type="button" onClick={onShop} className="underline underline-offset-4 font-bold" aria-label="Shop the Faith Line">Shop the Faith Line</button>
           {" · "}
           <button type="button" onClick={onGiveaway} className="underline underline-offset-4 font-bold" aria-label="See the giveaway">Giveaway details</button>
@@ -139,6 +215,8 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
         Earn entries four ways below — every entry has the same chance, and no purchase is
         necessary to enter or win.
       </p>
+
+      <OddsPanel />
 
       <div className="grid sm:grid-cols-2 gap-4 mt-6">
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Enter by buying apparel">

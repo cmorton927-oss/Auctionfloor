@@ -26,8 +26,10 @@ import { createFirstOwner, loginOwner, logoutOwner, ownerCookieOptions, ownerExi
 import { createDepositCheckoutSession, getStripe, retrieveCheckoutSession, stripeConfigured } from "./stripe.js";
 import { checkLocalRadius } from "./geo.js";
 import { notifyNewListing, subscribeAlert, unsubscribeAlert } from "./alerts.js";
+import { giveaway } from "./giveaway.js";
 
 export const api = Router();
+api.use(giveaway); // GET /api/giveaway/stats, POST /api/giveaway/manualEntries
 
 const phoneField = z.string().trim().min(7, "A contact phone number is required").max(40);
 const emailField = z.string().trim().email("A valid contact email is required").max(160);

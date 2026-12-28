@@ -183,6 +183,16 @@ export const verifiedBidders = pgTable("verified_bidders", {
 // "See my bids" lookup codes: a 6-digit code emailed to the address the
 // bidder bid with, proving the email is theirs. Expires after 15 minutes;
 // a new request replaces any older code for that email. No accounts.
+// Manual giveaway entry tallies (apparel + mail-in; see
+// drizzle/0024 and server/giveaway.js). kind: apparel | mailIn.
+export const giveawayManualEntries = pgTable("giveaway_manual_entries", {
+  id: serial("id").primaryKey(),
+  kind: text("kind").notNull(),
+  entries: integer("entries").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const bidLookupCodes = pgTable("bid_lookup_codes", {
   id: serial("id").primaryKey(),
   email: text("email").notNull(),
