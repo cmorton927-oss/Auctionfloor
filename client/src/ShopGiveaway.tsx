@@ -18,7 +18,7 @@ export const GIVEAWAY = {
   drawingDate: "January 27, 2027",
   windowDays: 30,
   sponsor: "Cash 4 Cars C&B",
-  mailInAddress: ["Cash 4 Cars C&B", "100 Clendenon Rd", "Spencer, TN 38585"],
+  mailInAddress: ["Cash 4 Cars C&B", "1565 Main St", "Palmer, TN 37365"],
 };
 
 const SHIRTS = [
@@ -69,6 +69,11 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
   return (
     <div>
       <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none">Faith Line Shop</h1>
+      <img
+        src="/faith-line/charles-brandi.jpg"
+        alt="Charles and Brandi Morton wearing Faith Line shirts — Redeemed and Beauty for Ashes"
+        className="mt-4 w-full max-w-3xl rounded-2xl border border-[var(--border)] object-cover"
+      />
       <p className="text-[var(--dim)] mt-2 max-w-2xl">
         Our family and company are Christ centered, and these shirts carry the testimony:
         redeemed, bought with a price, beauty for ashes. Every design is printed on a black
