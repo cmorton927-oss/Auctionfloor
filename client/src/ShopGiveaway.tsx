@@ -3,20 +3,19 @@ import { useState } from "react";
 // ---------------------------------------------------------------------------
 // Faith Line shop + giveaway.
 //
-// Charles edits GIVEAWAY below to launch: set `live: true` and fill in the
-// start/end dates (display strings). Until then both pages honestly say
-// "coming soon" and no entries are promised — store checkout is still
-// being verified and the giveaway window hasn't been announced.
+// LIVE Dec 28, 2026 per Charles: $500 cash, entries Jan 1-30, 2027,
+// drawing Jan 31, 2027. Entry methods: apparel 1 entry/$1, post a car
+// 50 entries, buy a car 50 entries, free mail-in 1 entry/card.
 // ---------------------------------------------------------------------------
 
 export const PRINTIFY_STORE_URL = "https://auction423-faith-line.printify.me/";
 
 export const GIVEAWAY = {
-  live: false,
+  live: true,
   prize: "$500 cash",
-  // e.g. "January 15, 2027" — shown on the giveaway page when live.
-  startDate: "",
-  endDate: "",
+  startDate: "January 1, 2027",
+  endDate: "January 30, 2027",
+  drawingDate: "January 31, 2027",
   windowDays: 30,
   sponsor: "Cash 4 Cars C&B",
   mailInAddress: ["Cash 4 Cars C&B", "100 Clendenon Rd", "Spencer, TN 38585"],
@@ -38,17 +37,17 @@ const SHIRT_PRICE = "$29.99";
 // Dismissible promo banner under the header, linking to the shop.
 export function PromoBanner({ onShop, onGiveaway }: { onShop: () => void; onGiveaway: () => void }) {
   const [dismissed, setDismissed] = useState(() => {
-    try { return window.localStorage.getItem("faith-line-banner-dismissed") === "1"; } catch { return false; }
+    try { return window.localStorage.getItem("faith-line-giveaway-live-banner-dismissed") === "1"; } catch { return false; }
   });
   if (dismissed) return null;
   return (
     <div className="bg-[var(--accent-strong)] text-black">
       <div className="max-w-6xl mx-auto px-4 py-2 flex items-center justify-center gap-3 text-center">
         <p className="text-sm sm:text-base font-semibold">
-          The Faith Line is here — eight testimony tees, {SHIRT_PRICE} each.{" "}
+          $500 giveaway Jan 1–30 — earn entries buying Faith Line tees, posting a car, or buying a car.{" "}
           <button type="button" onClick={onShop} className="underline underline-offset-4 font-bold" aria-label="Shop the Faith Line">Shop the Faith Line</button>
           {" · "}
-          <button type="button" onClick={onGiveaway} className="underline underline-offset-4 font-bold" aria-label="See the giveaway">$500 giveaway coming soon</button>
+          <button type="button" onClick={onGiveaway} className="underline underline-offset-4 font-bold" aria-label="See the giveaway">Giveaway details</button>
         </p>
         <button
           type="button"
@@ -56,7 +55,7 @@ export function PromoBanner({ onShop, onGiveaway }: { onShop: () => void; onGive
           className="shrink-0 text-xl leading-none px-1"
           onClick={() => {
             setDismissed(true);
-            try { window.localStorage.setItem("faith-line-banner-dismissed", "1"); } catch { /* private mode */ }
+            try { window.localStorage.setItem("faith-line-giveaway-live-banner-dismissed", "1"); } catch { /* private mode */ }
           }}
         >
           ×
@@ -76,14 +75,13 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
         unisex tee, sizes XS–5XL, {SHIRT_PRICE} each. Checkout happens at our print partner's
         store — tap any shirt to see it there.
       </p>
-      {!GIVEAWAY.live && (
-        <p className="mt-3 max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
-          <strong>Now open:</strong> shirts are live and ready to order. The {GIVEAWAY.prize}{" "}
-          giveaway — one entry for every dollar spent — starts when the giveaway window is
-          announced, so entries aren't live just yet.{" "}
-          <button type="button" onClick={onGiveaway} className="font-semibold underline underline-offset-4" aria-label="See giveaway details">See the giveaway</button>
-        </p>
-      )}
+      <p className="mt-3 max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
+        <strong>$500 giveaway, January 1–30, 2027:</strong> every $1 spent on merchandise
+        earns one entry. You can also earn 50 entries for posting a car for sale and 50
+        entries for buying a car on AuctionFloor — and there's always a free mail-in way
+        to enter.{" "}
+        <button type="button" onClick={onGiveaway} className="font-semibold underline underline-offset-4" aria-label="See giveaway details">See the giveaway</button>
+      </p>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
         {SHIRTS.map((s) => (
           <a
@@ -113,8 +111,8 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
       </div>
       <p className="text-sm text-[var(--dim)] mt-6 max-w-2xl">
         Shirts are printed to order and shipped by our print partner; shipping is calculated
-        at checkout. When the giveaway is live, every dollar spent on merchandise earns one
-        entry — and there's always a free way to enter, posted on the{" "}
+        at checkout. During the giveaway (January 1–30, 2027), every dollar spent on
+        merchandise earns one entry — and there's always a free way to enter, posted on the{" "}
         <button type="button" onClick={onGiveaway} className="font-semibold underline underline-offset-4" aria-label="See giveaway details">giveaway page</button>.
       </p>
     </div>
@@ -122,31 +120,48 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
 }
 
 export function GiveawayView({ onShop }: { onShop: () => void }) {
-  const datesLine = GIVEAWAY.live && GIVEAWAY.startDate && GIVEAWAY.endDate
-    ? `Entries open ${GIVEAWAY.startDate} and close ${GIVEAWAY.endDate}.`
-    : `The ${GIVEAWAY.windowDays}-day entry window will be announced here soon — entries are not open yet.`;
+  const datesLine = `Entries open ${GIVEAWAY.startDate} and close at 11:59 p.m. Eastern on ${GIVEAWAY.endDate}. The drawing is ${GIVEAWAY.drawingDate}.`;
   return (
     <div className="max-w-3xl">
       <p className="text-[11px] uppercase tracking-[0.25em] text-[var(--accent)] font-semibold">
-        {GIVEAWAY.live ? "Giveaway" : "Giveaway — coming soon"}
+        Giveaway — January 1–30, 2027
       </p>
       <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none mt-1">
         Win {GIVEAWAY.prize}
       </h1>
       <p className="text-[var(--dim)] mt-2">
         To celebrate the Faith Line launch, we're giving away {GIVEAWAY.prize}. {datesLine}{" "}
-        No purchase is necessary to enter or win.
+        Earn entries four ways below — every entry has the same chance, and no purchase is
+        necessary to enter or win.
       </p>
 
       <div className="grid sm:grid-cols-2 gap-4 mt-6">
-        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Enter with a purchase">
-          <h2 className="font-display text-2xl font-bold uppercase">Enter with a purchase</h2>
+        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Enter by buying apparel">
+          <h2 className="font-display text-2xl font-bold uppercase">Buy apparel — 1 entry per $1</h2>
           <p className="text-sm mt-2">
-            When the giveaway is live, every <strong>$1 spent on merchandise</strong> in the{" "}
+            Every <strong>$1 spent on merchandise</strong> in the{" "}
             <button type="button" onClick={onShop} className="font-semibold underline underline-offset-4" aria-label="Shop the Faith Line">Faith Line shop</button>{" "}
-            earns <strong>one entry</strong> — a {SHIRT_PRICE} shirt earns 29 entries. Entries
-            are tallied from completed orders during the entry window; taxes and shipping
+            during the entry period earns <strong>one entry</strong> — a {SHIRT_PRICE} shirt
+            earns 29 entries. Entries are tallied from completed orders; taxes and shipping
             don't earn entries, and refunded orders lose theirs.
+          </p>
+        </section>
+        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Enter by posting a car">
+          <h2 className="font-display text-2xl font-bold uppercase">Post a car — 50 entries</h2>
+          <p className="text-sm mt-2">
+            Post a vehicle for sale on <strong>auction423.com</strong> during the entry
+            period and earn <strong>50 entries</strong> when your listing goes live — one
+            award per vehicle. Entries are removed if the listing is deleted or withdrawn
+            before the drawing, and relisting the same vehicle doesn't earn entries again.
+          </p>
+        </section>
+        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Enter by buying a car">
+          <h2 className="font-display text-2xl font-bold uppercase">Buy a car — 50 entries</h2>
+          <p className="text-sm mt-2">
+            Complete a vehicle purchase on <strong>auction423.com</strong> during the entry
+            period and earn <strong>50 entries</strong> per vehicle bought. The sale must be
+            completed and paid — a winning bid alone doesn't count — and reversed or
+            refunded sales lose their entries.
           </p>
         </section>
         <section className="rounded-2xl border-2 border-[var(--accent-strong)] bg-[var(--surface)] p-5" aria-label="Enter free by mail">
@@ -160,9 +175,9 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
           </address>
           <p className="text-sm mt-2">
             Each properly completed card earns <strong>one entry</strong>, with the same chance
-            per entry as a paid entry. One card per envelope; mail as many envelopes as you
-            like. Cards must be postmarked during the entry window and received within 7 days
-            after it closes.
+            per entry as any other entry. One card per envelope; mail as many envelopes as you
+            like. Cards must be <strong>received by January 30, 2027</strong> to be in the
+            January 31 drawing — mail early.
           </p>
         </section>
       </div>
@@ -172,10 +187,10 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
         <ol className="list-decimal pl-5 mt-3 space-y-2 text-sm leading-relaxed">
           <li><strong>Sponsor.</strong> This giveaway is sponsored by {GIVEAWAY.sponsor}, {GIVEAWAY.mailInAddress.slice(1).join(", ")}.</li>
           <li><strong>Eligibility.</strong> Open to legal residents of the United States who are 18 years of age or older at the time of entry. Void where prohibited by law. Employees of the sponsor and their immediate family members are not eligible.</li>
-          <li><strong>Entry period.</strong> {datesLine} Entries submitted before the window opens or after it closes do not count.</li>
-          <li><strong>How to enter.</strong> (a) <em>Purchase entry:</em> during the entry period, each whole dollar spent on merchandise (before tax and shipping) in the Faith Line shop earns one entry, tallied automatically from completed orders. (b) <em>Free mail-in entry:</em> hand-print your name, mailing address, phone number, and email (if any) on a plain index card and mail it to the sponsor address above; each properly completed card earns one entry, one card per envelope, postmarked during the entry period and received within 7 days after it closes. Free entries have the same chance per entry as purchase entries. No purchase is necessary to enter or win.</li>
+          <li><strong>Entry period.</strong> {datesLine} Entries submitted before the period opens or after it closes do not count.</li>
+          <li><strong>How to enter.</strong> (a) <em>Apparel entry:</em> during the entry period, each whole dollar spent on merchandise (before tax and shipping) in the Faith Line shop earns one entry, tallied from completed orders; refunded orders lose their entries. (b) <em>Post-a-car entry:</em> each vehicle listing posted live on auction423.com during the entry period earns 50 entries, one award per vehicle; entries are removed if the listing is deleted or withdrawn before the drawing, and duplicate or relisted vehicles do not earn entries again. (c) <em>Buy-a-car entry:</em> each vehicle purchase completed and paid for on auction423.com during the entry period earns 50 entries; a winning bid without a completed, paid sale does not count, and reversed or refunded sales lose their entries. (d) <em>Free mail-in entry:</em> hand-print your name, mailing address, phone number, and email (if any) on a plain index card and mail it to the sponsor address above; each properly completed card earns one entry, one card per envelope, and cards must be received by January 30, 2027. All entries have the same chance per entry, however earned. No purchase is necessary to enter or win.</li>
           <li><strong>Prize.</strong> One winner receives {GIVEAWAY.prize}. The prize is not transferable and no substitution will be made except at the sponsor's discretion. The winner is responsible for any taxes on the prize.</li>
-          <li><strong>Winner selection.</strong> One winner will be drawn at random from all eligible entries within 7 days after the entry period closes. Odds of winning depend on the number of entries received. The winner will be notified by phone or email; if the winner cannot be reached within 7 days, an alternate winner may be drawn.</li>
+          <li><strong>Winner selection.</strong> One winner will be drawn at random from all eligible entries on {GIVEAWAY.drawingDate}. Odds of winning depend on the number of entries received. The winner will be notified by phone or email; if the winner cannot be reached within 7 days, an alternate winner may be drawn.</li>
           <li><strong>General.</strong> By entering, entrants agree to these rules and to the sponsor's decisions, which are final. The sponsor may cancel or modify the giveaway if fraud, technical problems, or other causes beyond its control corrupt its integrity. This giveaway is not sponsored, endorsed, or administered by, or associated with, Facebook, Printify, or Stripe.</li>
         </ol>
       </section>
