@@ -78,10 +78,9 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
       </p>
       {!GIVEAWAY.live && (
         <p className="mt-3 max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
-          <strong>Opening soon:</strong> the store is built and the shirts are listed, and we're
-          finishing checkout setup now. The {GIVEAWAY.prize} giveaway — one entry for every
-          dollar spent — starts when the giveaway window is announced, so entries aren't live
-          just yet.{" "}
+          <strong>Now open:</strong> shirts are live and ready to order. The {GIVEAWAY.prize}{" "}
+          giveaway — one entry for every dollar spent — starts when the giveaway window is
+          announced, so entries aren't live just yet.{" "}
           <button type="button" onClick={onGiveaway} className="font-semibold underline underline-offset-4" aria-label="See giveaway details">See the giveaway</button>
         </p>
       )}
