@@ -13,9 +13,9 @@ export const PRINTIFY_STORE_URL = "https://auction423-faith-line.printify.me/";
 export const GIVEAWAY = {
   live: true,
   prize: "$500 cash",
-  startDate: "January 1, 2027",
-  endDate: "January 30, 2027",
-  drawingDate: "January 31, 2027",
+  startDate: "December 28, 2026",
+  endDate: "January 26, 2027",
+  drawingDate: "January 27, 2027",
   windowDays: 30,
   sponsor: "Cash 4 Cars C&B",
   mailInAddress: ["Cash 4 Cars C&B", "100 Clendenon Rd", "Spencer, TN 38585"],
@@ -44,7 +44,7 @@ export function PromoBanner({ onShop, onGiveaway }: { onShop: () => void; onGive
     <div className="bg-[var(--accent-strong)] text-black">
       <div className="max-w-6xl mx-auto px-4 py-2 flex items-center justify-center gap-3 text-center">
         <p className="text-sm sm:text-base font-semibold">
-          $500 giveaway Jan 1–30 — earn entries buying Faith Line tees, posting a car, or buying a car.{" "}
+          $500 giveaway Dec 28–Jan 26 — earn entries buying Faith Line tees, posting a car, or buying a car.{" "}
           <button type="button" onClick={onShop} className="underline underline-offset-4 font-bold" aria-label="Shop the Faith Line">Shop the Faith Line</button>
           {" · "}
           <button type="button" onClick={onGiveaway} className="underline underline-offset-4 font-bold" aria-label="See the giveaway">Giveaway details</button>
@@ -76,7 +76,7 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
         store — tap any shirt to see it there.
       </p>
       <p className="mt-3 max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
-        <strong>$500 giveaway, January 1–30, 2027:</strong> every $1 spent on merchandise
+        <strong>$500 giveaway, December 28, 2026–January 26, 2027:</strong> every $1 spent on merchandise
         earns one entry. You can also earn 50 entries for posting a car for sale and 50
         entries for buying a car on AuctionFloor — and there's always a free mail-in way
         to enter.{" "}
@@ -111,7 +111,7 @@ export function ShopView({ onGiveaway }: { onGiveaway: () => void }) {
       </div>
       <p className="text-sm text-[var(--dim)] mt-6 max-w-2xl">
         Shirts are printed to order and shipped by our print partner; shipping is calculated
-        at checkout. During the giveaway (January 1–30, 2027), every dollar spent on
+        at checkout. During the giveaway (December 28, 2026–January 26, 2027), every dollar spent on
         merchandise earns one entry — and there's always a free way to enter, posted on the{" "}
         <button type="button" onClick={onGiveaway} className="font-semibold underline underline-offset-4" aria-label="See giveaway details">giveaway page</button>.
       </p>
@@ -124,7 +124,7 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
   return (
     <div className="max-w-3xl">
       <p className="text-[11px] uppercase tracking-[0.25em] text-[var(--accent)] font-semibold">
-        Giveaway — January 1–30, 2027
+        Giveaway — December 28, 2026–January 26, 2027
       </p>
       <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none mt-1">
         Win {GIVEAWAY.prize}
@@ -176,8 +176,8 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
           <p className="text-sm mt-2">
             Each properly completed card earns <strong>one entry</strong>, with the same chance
             per entry as any other entry. One card per envelope; mail as many envelopes as you
-            like. Cards must be <strong>received by January 30, 2027</strong> to be in the
-            January 31 drawing — mail early.
+            like. Cards must be <strong>received by January 26, 2027</strong> to be in the
+            January 27 drawing — mail early.
           </p>
         </section>
       </div>
@@ -188,7 +188,7 @@ export function GiveawayView({ onShop }: { onShop: () => void }) {
           <li><strong>Sponsor.</strong> This giveaway is sponsored by {GIVEAWAY.sponsor}, {GIVEAWAY.mailInAddress.slice(1).join(", ")}.</li>
           <li><strong>Eligibility.</strong> Open to legal residents of the United States who are 18 years of age or older at the time of entry. Void where prohibited by law. Employees of the sponsor and their immediate family members are not eligible.</li>
           <li><strong>Entry period.</strong> {datesLine} Entries submitted before the period opens or after it closes do not count.</li>
-          <li><strong>How to enter.</strong> (a) <em>Apparel entry:</em> during the entry period, each whole dollar spent on merchandise (before tax and shipping) in the Faith Line shop earns one entry, tallied from completed orders; refunded orders lose their entries. (b) <em>Post-a-car entry:</em> each vehicle listing posted live on auction423.com during the entry period earns 50 entries, one award per vehicle; entries are removed if the listing is deleted or withdrawn before the drawing, and duplicate or relisted vehicles do not earn entries again. (c) <em>Buy-a-car entry:</em> each vehicle purchase completed and paid for on auction423.com during the entry period earns 50 entries; a winning bid without a completed, paid sale does not count, and reversed or refunded sales lose their entries. (d) <em>Free mail-in entry:</em> hand-print your name, mailing address, phone number, and email (if any) on a plain index card and mail it to the sponsor address above; each properly completed card earns one entry, one card per envelope, and cards must be received by January 30, 2027. All entries have the same chance per entry, however earned. No purchase is necessary to enter or win.</li>
+          <li><strong>How to enter.</strong> (a) <em>Apparel entry:</em> during the entry period, each whole dollar spent on merchandise (before tax and shipping) in the Faith Line shop earns one entry, tallied from completed orders; refunded orders lose their entries. (b) <em>Post-a-car entry:</em> each vehicle listing posted live on auction423.com during the entry period earns 50 entries, one award per vehicle; entries are removed if the listing is deleted or withdrawn before the drawing, and duplicate or relisted vehicles do not earn entries again. (c) <em>Buy-a-car entry:</em> each vehicle purchase completed and paid for on auction423.com during the entry period earns 50 entries; a winning bid without a completed, paid sale does not count, and reversed or refunded sales lose their entries. (d) <em>Free mail-in entry:</em> hand-print your name, mailing address, phone number, and email (if any) on a plain index card and mail it to the sponsor address above; each properly completed card earns one entry, one card per envelope, and cards must be received by January 26, 2027. All entries have the same chance per entry, however earned. No purchase is necessary to enter or win.</li>
           <li><strong>Prize.</strong> One winner receives {GIVEAWAY.prize}. The prize is not transferable and no substitution will be made except at the sponsor's discretion. The winner is responsible for any taxes on the prize.</li>
           <li><strong>Winner selection.</strong> One winner will be drawn at random from all eligible entries on {GIVEAWAY.drawingDate}. Odds of winning depend on the number of entries received. The winner will be notified by phone or email; if the winner cannot be reached within 7 days, an alternate winner may be drawn.</li>
           <li><strong>General.</strong> By entering, entrants agree to these rules and to the sponsor's decisions, which are final. The sponsor may cancel or modify the giveaway if fraud, technical problems, or other causes beyond its control corrupt its integrity. This giveaway is not sponsored, endorsed, or administered by, or associated with, Facebook, Printify, or Stripe.</li>
