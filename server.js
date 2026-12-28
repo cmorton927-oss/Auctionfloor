@@ -90,6 +90,8 @@ app.get("/sitemap.xml", async (req, res) => {
       { loc: `${APP_URL}/marketplace`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/marketplace/for-sale`, changefreq: "daily", priority: "0.9" },
       { loc: `${APP_URL}/marketplace/trades-only`, changefreq: "daily", priority: "0.9" },
+      { loc: `${APP_URL}/shop`, changefreq: "weekly", priority: "0.8" },
+      { loc: `${APP_URL}/giveaway`, changefreq: "weekly", priority: "0.8" },
       { loc: `${APP_URL}/contact`, changefreq: "monthly", priority: "0.5" },
       { loc: `${APP_URL}/marketplace/contact`, changefreq: "monthly", priority: "0.5" },
       ...live.map((l) => ({ loc: `${APP_URL}/listing/${l.id}`, changefreq: "hourly", priority: "0.8" })),

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64 } from "./fileToBase64";
 import { api, type ApiResponse } from "./api";
+import { PromoBanner, ShopView, GiveawayView } from "./ShopGiveaway";
 
 type Listing = ApiResponse<typeof api, "listAuctions">["listings"][number];
 type Detail = ApiResponse<typeof api, "getAuction">;
@@ -37,7 +38,7 @@ function listingIdFromPath(pathname: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 type SectionView = { kind: "floor" } | { kind: "forsale" } | { kind: "steals" } | { kind: "trades" };
-type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" } | { kind: "contact" };
+type AppView = SectionView | { kind: "detail"; id: number } | { kind: "sell" } | { kind: "messages" } | { kind: "mybids" } | { kind: "contact" } | { kind: "shop" } | { kind: "giveaway" };
 type Side = "car" | "marketplace";
 // Section pages have real URLs, like /listing/:id — shareable and
 // loadable directly. Everything else lives at "/". Marketplace sections
@@ -55,6 +56,8 @@ function viewFromPath(pathname: string): AppView {
   if (rest === "/steals-and-deals" && !mp) return { kind: "steals" };
   if (rest === "/trades-only") return { kind: "trades" };
   if (rest === "/contact") return { kind: "contact" };
+  if (!mp && rest === "/shop") return { kind: "shop" };
+  if (!mp && rest === "/giveaway") return { kind: "giveaway" };
   return { kind: "floor" };
 }
 function pathForView(view: AppView, side: Side): string {
@@ -64,6 +67,8 @@ function pathForView(view: AppView, side: Side): string {
   if (view.kind === "steals") return "/steals-and-deals";
   if (view.kind === "trades") return `${prefix}/trades-only`;
   if (view.kind === "contact") return `${prefix}/contact`;
+  if (view.kind === "shop") return "/shop";
+  if (view.kind === "giveaway") return "/giveaway";
   if (view.kind === "floor") return prefix || "/";
   return "/";
 }
@@ -1846,7 +1851,7 @@ export function App() {
     const target: AppView = view.kind === "forsale" || view.kind === "trades" || view.kind === "sell" || view.kind === "contact" ? view : { kind: "floor" };
     goTo(target, nextSide);
   }
-  function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades" | "contact") {
+  function goToView(kind: "sell" | "messages" | "mybids" | "forsale" | "steals" | "trades" | "contact" | "shop" | "giveaway") {
     goTo({ kind });
   }
   useEffect(() => {
@@ -1920,6 +1925,8 @@ export function App() {
             </button>
           </div>
           <div className="shrink-0 flex items-center gap-2">
+            <button type="button" onClick={() => goToView("shop")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="Shop the Faith Line">Shop</button>
+            <button type="button" onClick={() => goToView("giveaway")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="See the giveaway">Giveaway</button>
             <button type="button" onClick={() => goToView("mybids")} className="px-3 sm:px-4 py-2.5 rounded-xl border border-[#f4f1ea]/40 text-[#f4f1ea] font-display text-lg sm:text-xl font-bold uppercase whitespace-nowrap" aria-label="See my bids">
               My bids
             </button>
@@ -1935,9 +1942,20 @@ export function App() {
           </div>
         </div>
       </header>
+      <PromoBanner onShop={() => goToView("shop")} onGiveaway={() => goToView("giveaway")} />
 
       <main className="max-w-6xl mx-auto px-4 py-4">
-        {view.kind === "detail" ? (
+        {view.kind === "shop" ? (
+          <div>
+            <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
+            <ShopView onGiveaway={() => goToView("giveaway")} />
+          </div>
+        ) : view.kind === "giveaway" ? (
+          <div>
+            <button type="button" onClick={goHome} className="text-sm font-semibold underline underline-offset-4 mb-3" aria-label="Back to auctions">← Back to auctions</button>
+            <GiveawayView onShop={() => goToView("shop")} />
+          </div>
+        ) : view.kind === "detail" ? (
           <DetailView key={view.id} id={view.id} now={now} onClose={goHome} onOpenListing={openListing} onNotFound={() => { setNotFoundNotice(true); goTo({ kind: "floor" }); }} depositReturn={depositReturn && depositReturn.listingId === view.id ? depositReturn : null} onListingSide={(s) => setSide(s)} />
         ) : view.kind === "mybids" ? (
           <div>
